@@ -1,14 +1,115 @@
 import * as assert from "node:assert/strict";
+import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { alchemist } from "../alchemist";
+import { parseDocx } from "../antirender";
 import { enrichDoc } from "../enricher";
 import { parseMD, runifyDoc } from "../parser";
+import { preprocess } from "../preprocessor";
 import { serializeDocx } from "../serializer";
 import { openDocx, xml } from "./helpers/docx";
 import { withTempDir, writeMarkdown, writePng } from "./helpers/fixtures";
 
 suite("main logic integration", () =>
 {
+	test("keeps empty destinations when expanding a Markdown template in another folder", async () => withTempDir(async dir =>
+	{
+		const templates = path.join(dir, "part files");
+		await fs.mkdir(templates);
+		await writeMarkdown(templates, [
+			"![Blank](){400}", "![Quoted blank](< >)", "![Templated]({{photo}}){200}",
+			"[Link]()", "![Relative](<my photo.png>)",
+		].join("\n"), "part.g.md");
+		const input = await writeMarkdown(dir, '!!(<part files/part.g.md>){"photo":""}');
+		const expanded = await preprocess(input, {}, dir, { allowIncludes: true });
+		assert.match(expanded, /!\[Blank\]\(\)\{400\}\n!\[Quoted blank\]\(\)\n!\[Templated\]\(\)\{200\}/);
+		assert.match(expanded, /\[Link\]\(\)\n!\[Relative\]\(<part files\/my photo\.png>\)/);
+	}));
+
+	test("exports explicitly formatted structural sections with custom labels", async () => withTempDir(async dir =>
+	{
+		await writePng(dir, "figure.png");
+		const input = await writeMarkdown(dir, [
+			"!!rule numbering sections", "!!rule numbering lazy", "",
+			"# Test cover {fmt=titlepage}", "",
+			"# Summary {fmt=abstract}", "", "Keywords.", "",
+			"# Outline {fmt=toc}", "",
+			"# Aim {fmt=introduction}", "", "See [[book]] and appendix [app].", "",
+			"# Work", "", "Figures [i#]-[i#+2].", "",
+			"![First](figure.png){20}", "![Second](figure.png){20}", "![Third](figure.png){20}", "",
+			"# Result {fmt=conclusion}", "", "Completed.", "",
+			"# References {fmt=sources}", "", "[book] Book.", "",
+			"# Supplement {section, fmt=appendices}", "", "## [app] Details", "",
+			"![Detail](figure.png){20}",
+		].join("\n"));
+		const warnings: string[] = [];
+		const warn = (message: string) => warnings.push(message);
+		const doc = await parseMD(input);
+		enrichDoc(doc, warn);
+		assert.deepEqual(doc.nodes.flatMap(node => node.type == "title" && node.center ? [node.text] : []), [
+			"Aim", "Result", "References", "Supplement", "[app]",
+		]);
+		const runic = runifyDoc(doc);
+		alchemist(runic, warn);
+		const output = path.join(dir, "custom-sections.docx");
+		await serializeDocx(runic, output, dir, path.resolve("assets"), dir, warn);
+		const document = xml(openDocx(output), "word/document.xml");
+		const content = document.replace(/<[^>]+>/g, "").replaceAll("\u00a0", " ");
+		assert.match(document, /<w:instrText[^>]*>TOC /);
+		for (const text of ["Test cover", "Summary", "KEYWORDS", "Outline", "See [1] and appendix А.",
+			"Figures 2.1-2.3.", "Book.", "Supplement", "Рисунок А.1 – Detail"])
+			assert.ok(content.includes(text), text);
+		assert.deepEqual(warnings, []);
+	}));
+
+	test("preserves chapter counters and heading styles around a section excluded from the TOC", async () => withTempDir(async dir =>
+	{
+		await writePng(dir, "figure.png");
+		const input = await writeMarkdown(dir, [
+			"!!rule numbering sections", "!!rule numbering lazy", "",
+			"# СОДЕРЖАНИЕ", "", "# First chapter", "", "![First](figure.png){20}", "",
+			"# Hidden section {section, no_toc}", "", "![Middle](figure.png){20}", "",
+			"# Second chapter", "", "![Last](figure.png){20}",
+		].join("\n"));
+		const doc = await parseMD(input);
+		enrichDoc(doc);
+		const runic = runifyDoc(doc);
+		alchemist(runic);
+		const output = path.join(dir, "sections.docx");
+		await serializeDocx(runic, output, dir, path.resolve("assets"), dir);
+		const zip = openDocx(output);
+		const document = xml(zip, "word/document.xml");
+		const content = document.replace(/<[^>]+>/g, "").replaceAll("\u00a0", " ");
+		for (const label of ["Рисунок 1.1 – First", "Рисунок 1.2 – Middle", "Рисунок 2.1 – Last"]) assert.ok(content.includes(label), label);
+		const titles = document.match(/<w:p\b[^>]*>.*?<\/w:p>/gs)!;
+		assert.match(titles.find(p => p.includes(">Hidden section</w:t>"))!, /<w:pStyle w:val="md2gostNoTocHeading1"\/>.*<w:jc w:val="center"\/>/);
+		assert.match(titles.find(p => p.includes(">Second chapter</w:t>"))!, /<w:pStyle w:val="1"\/>/);
+		assert.match(xml(zip, "word/styles.xml"), /w:styleId="md2gostNoTocHeading1"[^>]*>.*?<w:basedOn w:val="1"\/>.*?<w:outlineLvl w:val="9"\/>/s);
+		const imported = await parseDocx(output);
+		assert.ok(imported.nodes.some(node => node.type == "title" && node.noToc && node.level == 1));
+	}));
+
+	test("keeps numbering on the first line of each bibliography entry and wraps at the margin", async () => withTempDir(async dir =>
+	{
+		const input = await writeMarkdown(dir, [
+			"See [[book]].", "", "1. Ordinary list item.", "",
+			"# СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ", "", "[book] Bibliography entry.",
+		].join("\n"));
+		const doc = await parseMD(input);
+		enrichDoc(doc);
+		const runic = runifyDoc(doc);
+		alchemist(runic);
+		const output = path.join(dir, "bibliography.docx");
+		await serializeDocx(runic, output, dir, path.resolve("assets"), dir);
+		const zip = openDocx(output);
+		const numbering = xml(zip, "word/numbering.xml");
+		const levels = numbering.match(/<w:lvl\b[^>]*>.*?<\/w:lvl>/gs)!;
+		const bibliography = levels.find(level => level.includes('w:left="0" w:firstLine="708"'))!;
+		assert.match(bibliography, /<w:tab w:val="left" w:pos="1440"\/>/);
+		assert.doesNotMatch(bibliography, /w:hanging=/);
+		assert.ok(levels.some(level => level.includes('<w:ind w:left="992" w:hanging="283"/>')));
+	}));
+
 	test("exports section numbers from second-level headings and keeps reference prefixes through appendices", async () => withTempDir(async dir =>
 	{
 		await writePng(dir, "figure.png");

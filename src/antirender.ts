@@ -6,7 +6,7 @@ import { xml2js, type Element } from "xml-js";
 import { UserInputError } from "./errors";
 import { stringifyTable } from "./markdownTable";
 import { protectLinkAddresses } from "./inline";
-import { isSpecialHeading } from "./sections";
+import { isSpecialHeading, parseHeadingText } from "./sections";
 
 export interface DocxRune
 {
@@ -47,7 +47,7 @@ interface DocxNodeProperties
 
 export type DocxNode = DocxNodeProperties & (
 	| { type: "text", text: DocxRune[], caption?: "table" | "code" | "image" }
-	| { type: "title", text: DocxRune[], level: number }
+	| { type: "title", text: DocxRune[], level: number, noToc?: true }
 	| { type: "listItem", text: DocxRune[], level: number, ordered: boolean, number: number, label: string, format: string, simple: boolean, mark: "." | ")" }
 	| { type: "code", text: string, title?: DocxRune[], inferred: boolean, fonts: string[] }
 	| { type: "table", rows: DocxNode[][][], title?: DocxRune[], complex: boolean }
@@ -493,12 +493,14 @@ export async function parseDocx(input: string, signal?: AbortSignal): Promise<Pa
 		const outline = properties.outline;
 		const styleLabel = (base.styleName || "").toLowerCase();
 		const namedHeading = /^(?:heading|заголовок)\s*([1-6])$/i.exec(styleLabel);
-		if ((outline !== undefined && outline < 9) || namedHeading)
+		const hiddenHeading = /^md2gost heading ([1-6]) without toc$/.exec(styleLabel);
+		if ((outline !== undefined && outline < 9) || namedHeading || hiddenHeading)
 		{
-			const sourceLevel = outline !== undefined && outline < 9 ? outline + 1 : Number(namedHeading![1]);
+			const sourceLevel = outline !== undefined && outline < 9 ? outline + 1 : Number((namedHeading ?? hiddenHeading)![1]);
 			if (sourceLevel > 6) warn(id, "heading-level", `Heading level ${sourceLevel} is reduced to level 6`);
 			const level = Math.min(6, sourceLevel);
-			return [...output, { ...base, type: "title", level, text: [...(list ? [{ text: list.label + " " }] : []), ...runes] }];
+			return [...output, { ...base, type: "title", level, ...(hiddenHeading ? { noToc: true } : {}),
+				text: [...(list ? [{ text: list.label + " " }] : []), ...runes] }];
 		}
 		if (/^(?:toc|contents|оглавление)\s*\d/i.test(styleLabel)) return [...output, { ...base, type: "toc" }];
 		if (list) return [...output, { ...base, type: "listItem", text: runes, ...list }];
@@ -758,7 +760,9 @@ export function serializeMD(document: ParsedDocx, imagePaths: ReadonlyMap<string
 				// Imported special sections already contain their generated content.
 				if (node.level == 1 && isSpecialHeading(nodeText(node)))
 					title = "\\" + title;
-				text = "#".repeat(node.level) + " " + title;
+				if (parseHeadingText(title).suffix)
+					title = title.replace(/\{[^{}]+\}\s*$/, "\\$&");
+				text = "#".repeat(node.level) + " " + title + (node.noToc ? " {no_toc}" : "");
 			}
 			else if (node.type == "listItem")
 			{

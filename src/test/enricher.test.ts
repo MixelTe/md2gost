@@ -7,6 +7,35 @@ import { withTempDir, writeMarkdown } from "./helpers/fixtures";
 
 suite("enricher", () =>
 {
+	test("combines structural headings, explicit formats, and authored introductions", async () => withTempDir(async dir =>
+	{
+		const input = await writeMarkdown(dir, [
+			"# ГЛОССАРИЙ {fmt=terms, section}", "", "**Введение в термины.**", "",
+			"- Бронирование: резервирование", "",
+			"---", "", String.raw`# \ТЕРМИНЫ И ОПРЕДЕЛЕНИЯ {section, no_toc}`, "", "Термины обычным текстом.", "",
+			"# Сокращения {fmt=abbreviations}", "", "- БД — база данных.", "",
+			"# ПЕРЕЧЕНЬ СОКРАЩЕНИЙ И ОБОЗНАЧЕНИЙ", "", "Свой вводный абзац.", "", "- API — интерфейс.",
+		].join("\n"));
+		const doc = await parseMD(input);
+		const warnings: string[] = [];
+		enrichDoc(doc, message => warnings.push(message));
+		assert.deepEqual(warnings, []);
+		assert.deepEqual(doc.nodes.map(node => node.type), [
+			"title", "text", "table", "pageBreak", "title", "text", "title", "text", "text",
+			"title", "text", "text", "pageBreak",
+		]);
+		assert.deepEqual(doc.nodes.flatMap(node => node.type == "title" ? [node.text] : []), [
+			"ГЛОССАРИЙ", "ТЕРМИНЫ И ОПРЕДЕЛЕНИЯ", "Сокращения", "ПЕРЕЧЕНЬ СОКРАЩЕНИЙ И ОБОЗНАЧЕНИЙ",
+		]);
+		assert.deepEqual(doc.nodes.flatMap(node => node.type == "text" ? [node.text] : []), [
+			"**Введение в термины.**", "Термины обычным текстом.",
+			"В настоящем отчете применяют следующие сокращения и обозначения.", "БД — база данных",
+			"Свой вводный абзац.", "API — интерфейс",
+		]);
+		const escaped = doc.nodes[4]!;
+		assert.ok(escaped.type == "title" && escaped.center && escaped.attributes?.noToc);
+	}));
+
 	test("keeps escaped conventional section names as ordinary headings", async () => withTempDir(async dir =>
 	{
 		const names = [...SPECIAL_HEADINGS, "ТИТУЛЬНИК сохранён"];
@@ -16,20 +45,17 @@ suite("enricher", () =>
 		enrichDoc(doc, message => warnings.push(message));
 		assert.deepEqual(warnings, []);
 		assert.equal(doc.nodes.length, names.length * 2);
-		assert.deepEqual(doc.nodes.flatMap(node => node.type == "title" ? [[node.text, node.level, node.notSpecial, node.center]] : []), names.map(name => [name, 1, true, undefined]));
+		assert.deepEqual(doc.nodes.flatMap(node => node.type == "title" ? [[node.text, node.level, node.center]] : []), names.map(name => [name, 1, undefined]));
 		assert.equal(doc.nodes.some(node => node.type == "tableOfContents" || node.type == "pageBreak" || node.tags?.includes("synopsis")), false);
 	}));
 
-	test("preserves literal slashes and retains normal TOC processing beside escaped headings", async () => withTempDir(async dir =>
+	test("preserves literal slashes and applies explicit formats to escaped headings", async () => withTempDir(async dir =>
 	{
-		const input = await writeMarkdown(dir, ["# СОДЕРЖАНИЕ", String.raw`# \РЕФЕРАТ`, String.raw`# \\РЕФЕРАТ`, String.raw`# \Обычный`, "## Нормальный"].join("\n\n"));
+		const input = await writeMarkdown(dir, [String.raw`# \СОДЕРЖАНИЕ {fmt=toc}`, String.raw`# \РЕФЕРАТ`, String.raw`# \\РЕФЕРАТ`, String.raw`# \Обычный`, "## Нормальный"].join("\n\n"));
 		const doc = await parseMD(input);
 		enrichDoc(doc);
 		assert.equal(doc.nodes.filter(node => node.type == "tableOfContents").length, 1);
-		const titles = doc.nodes.filter(node => node.type == "title");
-		assert.equal(titles[1]?.notSpecial, true);
-		assert.equal(titles[2]?.notSpecial, undefined);
-		assert.equal(titles[3]?.notSpecial, undefined);
+		assert.equal(doc.nodes.some(node => node.tags?.includes("synopsis")), false);
 		const runic = runifyDoc(doc);
 		assert.deepEqual(runic.nodes.flatMap(node => node.type == "title" ? [node.text.map(r => r.text).join("")] : []), ["СОДЕРЖАНИЕ", "РЕФЕРАТ", String.raw`\РЕФЕРАТ`, String.raw`\Обычный`, "Нормальный"]);
 	}));

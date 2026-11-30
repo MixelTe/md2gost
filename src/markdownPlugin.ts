@@ -3,7 +3,7 @@ import type MarkdownIt from "markdown-it";
 import { type Token } from "markdown-it";
 import { toCapitalCase, trimEnd, trimStart } from "./utils";
 import { stringifyDict } from "./parser";
-import { isSourceHeading, isTocHeading, parseHeadingText } from "./sections";
+import { FORMAT_INTROS, getHeadingFormat, parseHeadingText } from "./sections";
 
 export function markdownItPlugin(md: MarkdownIt)
 {
@@ -209,7 +209,7 @@ export function markdownItPlugin(md: MarkdownIt)
 		return true;
 	});
 
-	md.core.ruler.before("inline", "md2gost_heading_escape", state =>
+	md.core.ruler.before("inline", "md2gost_heading_attributes", state =>
 	{
 		if (!isGostyMd(state.env)) return true;
 		for (let i = 0; i < state.tokens.length - 1; i++)
@@ -218,9 +218,10 @@ export function markdownItPlugin(md: MarkdownIt)
 			const inline = state.tokens[i + 1]!;
 			if (token.type != "heading_open" || inline.type != "inline") continue;
 			const heading = parseHeadingText(inline.content);
-			if (!heading.notSpecial) continue;
+			if (!heading.attributes) continue;
 			inline.content = heading.text;
-			token.meta = { ...token.meta, md2gost_notSpecialHeading: true };
+			token.meta = { ...token.meta, md2gost_heading: heading };
+			if (heading.attributes?.section) token.attrJoin("class", "md2gost_section-heading");
 		}
 		return true;
 	});
@@ -238,18 +239,19 @@ export function markdownItPlugin(md: MarkdownIt)
 			const token = tokens[i];
 			if (token.type != "heading_open") continue;
 
-			if (tocIndex < 0 && token.tag == "h1" && !token.meta?.md2gost_notSpecialHeading
-				&& isTocHeading(tokens[i + 1]?.content || ""))
+			const level = parseInt(token.tag.slice(1), 10);
+			const title = tokens[i + 1]?.content || "";
+			const heading = token.meta?.md2gost_heading ?? { text: title };
+			const format = getHeadingFormat(heading, level);
+			if (format == "toc")
 			{
-				tocIndex = i;
+				if (tocIndex < 0) tocIndex = i;
 				continue;
 			}
 
-			if (token.tag == "h1" && !token.meta?.md2gost_notSpecialHeading && tokens[i + 1]?.content.trim().toLowerCase() == "реферат")
+			if (heading.attributes?.noToc || format == "abstract" || format == "titlepage" || format == "appendices")
 				continue;
 
-			const level = parseInt(token.tag.slice(1), 10);
-			const title = tokens[i + 1].content || "";
 			const slug = title.toLowerCase().replace(/\s+/g, "-").replace(/[^\w\-a-яА-ЯеЁ]/g, "");
 
 			toc.push({ level, title, slug });
@@ -315,25 +317,39 @@ export function markdownItPlugin(md: MarkdownIt)
 		for (let i = tokens.length - 1; i >= 0; i--)
 		{
 			const token = tokens[i];
-			if (token.type != "heading_open" || token.tag != "h1" || token.meta?.md2gost_notSpecialHeading) continue;
-			const title = tokens[i + 1]?.content.trim().toLowerCase();
-			if (title == "реферат")
+			if (token.type != "heading_open") continue;
+			const heading = token.meta?.md2gost_heading ?? { text: tokens[i + 1]?.content || "" };
+			const format = getHeadingFormat(heading, parseInt(token.tag.slice(1), 10));
+			if (format == "abstract")
 			{
 				insertParagraph(i + 3, "Отчет # с., # рис., # табл., # лист., # источн.");
 			}
-			else if (title == "термины и определения")
+			else if (format == "terms" || format == "abbreviations")
 			{
-				insertParagraph(i + 3, "В настоящем отчете применяются следующие термины с соответствующими определениями.");
-				const listStart = i + 6;
-				if (tokens[listStart].type != "bullet_list_open") continue;
-				let _listEnd = findToken(listStart, "bullet_list_close");
-				while (tokens[_listEnd + 1]?.type == "html_block" &&
-					tokens[_listEnd + 2]?.type == "bullet_list_open" &&
-					tokens[_listEnd + 1].content.trim().startsWith("<!--") &&
-					tokens[_listEnd + 1].content.trim().endsWith("-->"))
-					_listEnd = findToken(_listEnd + 1, "bullet_list_close");
-				const listEnd = _listEnd;
+				const start = i + 3;
+				const hasIntro = tokens[start]?.type == "paragraph_open";
+				const listStart = start + (hasIntro ? 3 : 0);
+				const list = tokens[listStart];
+				if (list?.type != "bullet_list_open" && list?.type != "ordered_list_open") continue;
+				const closeType = list.type.replace("_open", "_close");
+				let listEnd = findToken(listStart + 1, closeType, list.level);
+				while (listEnd >= 0 && tokens[listEnd + 1]?.type == "html_block" &&
+					tokens[listEnd + 2]?.type == list.type &&
+					tokens[listEnd + 1].content.trim().startsWith("<!--"))
+					listEnd = findToken(listEnd + 3, closeType, list.level);
 				if (listEnd < 0) continue;
+				const entries = tokens.slice(listStart, listEnd).filter(token => token.type == "inline" && token.level == list.level + 3);
+				if (format == "abbreviations")
+				{
+					const paragraphs = entries.flatMap(entry => [
+						new state.Token("paragraph_open", "p", 1),
+						inlineText(trimEnd(entry.content, ".")),
+						new state.Token("paragraph_close", "p", -1),
+					]);
+					tokens.splice(listStart, listEnd - listStart + 1, ...paragraphs);
+					if (!hasIntro) insertParagraph(start, FORMAT_INTROS.abbreviations);
+					continue;
+				}
 				const tableTokens: Token[] = [];
 
 				tableTokens.push(new state.Token("table_open", "table", 1));
@@ -345,24 +361,25 @@ export function markdownItPlugin(md: MarkdownIt)
 					tableTokens.push(createTextToken(text));
 					tableTokens.push(new state.Token("th_close", "th", -1));
 				});
+				tableTokens.push(new state.Token("tr_close", "tr", -1));
 				tableTokens.push(new state.Token("thead_close", "thead", -1));
 
 				tableTokens.push(new state.Token("tbody_open", "tbody", 1));
-				tokens.slice(listStart, listEnd + 1).forEach(token =>
+				entries.forEach(token =>
 				{
-					if (token.type != "inline") return;
 					const parts = token.content.split(":");
+					if (parts.length < 2) return;
 					const term = parts[0]?.trim() || "";
 					const definition = parts.slice(1).join(":").trim() || "";
 
 					tableTokens.push(new state.Token("tr_open", "tr", 1));
 
 					tableTokens.push(new state.Token("td_open", "td", 1));
-					tableTokens.push(createTextToken(term));
+					tableTokens.push(inlineText(term));
 					tableTokens.push(new state.Token("td_close", "td", -1));
 
 					tableTokens.push(new state.Token("td_open", "td", 1));
-					tableTokens.push(createTextToken(definition));
+					tableTokens.push(inlineText(definition));
 					tableTokens.push(new state.Token("td_close", "td", -1));
 
 					tableTokens.push(new state.Token("tr_close", "tr", -1));
@@ -372,12 +389,9 @@ export function markdownItPlugin(md: MarkdownIt)
 				tableTokens.push(new state.Token("table_close", "table", -1));
 
 				tokens.splice(listStart, listEnd - listStart + 1, ...tableTokens);
+				if (!hasIntro) insertParagraph(start, FORMAT_INTROS.terms);
 			}
-			else if (title == "перечень сокращений и обозначений")
-			{
-				insertParagraph(i + 3, "В настоящем отчете применяют следующие сокращения и обозначения.");
-			}
-			else if (isSourceHeading(title || ""))
+			else if (format == "sources")
 			{
 				i += 3;
 				const startI = i;
@@ -425,11 +439,19 @@ export function markdownItPlugin(md: MarkdownIt)
 			inline.children = [child];
 			return inline;
 		}
-		function findToken(start: number, type: string)
+		function findToken(start: number, type: string, level: number)
 		{
 			for (let i = start; i < tokens.length; i++)
-				if (tokens[i].type == type) return i;
+				if (tokens[i].type == type && tokens[i].level == level) return i;
 			return -1;
+		}
+		function inlineText(text: string)
+		{
+			const inline = new state.Token("inline", "", 0);
+			inline.content = text;
+			inline.children = [];
+			md.inline.parse(text, md, state.env, inline.children);
+			return inline;
 		}
 
 		return true;

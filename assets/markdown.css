@@ -126,6 +126,11 @@
 	text-overflow: ellipsis;
 }
 
+.md2gost_section-heading {
+	text-align: center;
+	break-before: page;
+}
+
 .md2gost_toc {
 	margin: 1em;
 }

@@ -477,7 +477,7 @@ export async function parseMD(file: string, variables?: JSONDict, templateOption
 				case "######":
 				{
 					const heading = parseHeadingText(text);
-					doc.appendTitle(heading.text, prefix.length, lineI, heading.notSpecial);
+					doc.appendTitle(heading.text, prefix.length, lineI, heading.attributes);
 					break;
 				}
 				case "*": doc.appendNode(parseList(text, parts, false)); break;

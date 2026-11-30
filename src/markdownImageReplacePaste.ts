@@ -6,6 +6,7 @@ interface MarkdownImage {
 	fullRange: vscode.Range;
 	pathRange: vscode.Range;
 	path: string;
+	wrapped?: boolean;
 }
 
 type OverwriteBehavior = "overwrite" | "nameIncrementally";
@@ -60,7 +61,7 @@ export class MarkdownImageReplacePasteProvider implements vscode.DocumentPasteEd
 		const edit = new vscode.WorkspaceEdit();
 
 		edit.createFile(target.uri, { contents, overwrite: target.overwrite });
-		edit.replace(document.uri, image.pathRange, newPath);
+		edit.replace(document.uri, image.pathRange, !image.wrapped && /\s/.test(newPath) ? `<${newPath}>` : newPath);
 
 		const title = image.path
 			? `Replace image with ${target.fileName}`
@@ -183,6 +184,7 @@ function parseMarkdownImages(text: string, line: number): MarkdownImage[]
 				fullRange: new vscode.Range(line, start, line, closeParen + 1),
 				pathRange: new vscode.Range(line, destination.start, line, destination.end),
 				path: text.slice(destination.start, destination.end),
+				wrapped: destination.wrapped,
 			});
 		}
 
@@ -258,7 +260,7 @@ function findClosingParen(text: string, start: number)
  *
  * pathRange в этом случае будет zero-width range между "(" и ")".
  */
-function parseDestination(text: string, start: number, end: number): { start: number; end: number } | undefined
+function parseDestination(text: string, start: number, end: number): { start: number; end: number; wrapped?: boolean } | undefined
 {
 	const rawStart = start;
 	let i = start;
@@ -281,7 +283,7 @@ function parseDestination(text: string, start: number, end: number): { start: nu
 	{
 		const pathStart = ++i;
 		while (i < end && (text[i] !== ">" || isEscaped(text, i))) i++;
-		return i > pathStart && i < end ? { start: pathStart, end: i } : undefined;
+		return i < end ? { start: pathStart, end: i, wrapped: true } : undefined;
 	}
 
 	const pathStart = i;

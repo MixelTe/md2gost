@@ -1,11 +1,19 @@
 export const TOC_HEADINGS = ["ОГЛАВЛЕНИЕ", "СОДЕРЖАНИЕ"] as const;
 export const SOURCE_HEADINGS = ["СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ", "СПИСОК ЛИТЕРАТУРЫ"] as const;
-export const SPECIAL_HEADINGS: readonly string[] = [
-	"РЕФЕРАТ", ...TOC_HEADINGS, "ТЕРМИНЫ И ОПРЕДЕЛЕНИЯ", "ПЕРЕЧЕНЬ СОКРАЩЕНИЙ И ОБОЗНАЧЕНИЙ",
-	"ВВЕДЕНИЕ", "ЗАКЛЮЧЕНИЕ", ...SOURCE_HEADINGS, "ПРИЛОЖЕНИЯ",
-];
-export const isTocHeading = (text: string) => TOC_HEADINGS.some(value => value == text.trim().toUpperCase());
-export const isSourceHeading = (text: string) => SOURCE_HEADINGS.some(value => value == text.trim().toUpperCase());
+const FORMAT_HEADINGS = {
+	titlepage: ["ТИТУЛЬНИК"],
+	abstract: ["РЕФЕРАТ"],
+	toc: TOC_HEADINGS,
+	terms: ["ТЕРМИНЫ И ОПРЕДЕЛЕНИЯ"],
+	abbreviations: ["ПЕРЕЧЕНЬ СОКРАЩЕНИЙ И ОБОЗНАЧЕНИЙ"],
+	introduction: ["ВВЕДЕНИЕ"],
+	conclusion: ["ЗАКЛЮЧЕНИЕ"],
+	sources: SOURCE_HEADINGS,
+	appendices: ["ПРИЛОЖЕНИЯ"],
+} satisfies Record<string, readonly string[]>;
+const HEADING_FORMATS = Object.keys(FORMAT_HEADINGS) as HeadingFormat[];
+export const SPECIAL_HEADINGS: readonly string[] = HEADING_FORMATS.filter(format => format != "titlepage")
+	.flatMap(format => FORMAT_HEADINGS[format]);
 
 export function isSpecialHeading(text: string): boolean
 {
@@ -13,9 +21,68 @@ export function isSpecialHeading(text: string): boolean
 	return SPECIAL_HEADINGS.includes(name) || name.startsWith("ТИТУЛЬНИК");
 }
 
-export function parseHeadingText(text: string): { text: string, notSpecial?: true }
+export type HeadingFormat = keyof typeof FORMAT_HEADINGS;
+export type ListHeadingFormat = "terms" | "abbreviations";
+
+export interface HeadingAttributes
 {
-	return text.startsWith("\\") && isSpecialHeading(text.slice(1))
-		? { text: text.slice(1), notSpecial: true }
-		: { text };
+	section?: true,
+	noToc?: true,
+	/** False disables format detection by title. */
+	format?: HeadingFormat | false,
+}
+
+interface ParsedHeading
+{
+	text: string,
+	escaped?: true,
+	attributes?: HeadingAttributes,
+	suffix?: string,
+}
+
+export const FORMAT_INTROS: Record<ListHeadingFormat, string> = {
+	terms: "В настоящем отчете применяются следующие термины с соответствующими определениями.",
+	abbreviations: "В настоящем отчете применяют следующие сокращения и обозначения.",
+};
+
+export function getHeadingFormat(heading: ParsedHeading, level: number): HeadingFormat | undefined
+{
+	const format = heading.attributes?.format;
+	if (format !== undefined) return format || undefined;
+	if (level != 1) return undefined;
+	const title = heading.text.trim().toUpperCase();
+	if (title.startsWith(FORMAT_HEADINGS.titlepage[0]!)) return "titlepage";
+	return HEADING_FORMATS.find(format => FORMAT_HEADINGS[format].some(name => name == title));
+}
+
+export function parseHeadingText(text: string): ParsedHeading
+{
+	const match = /[ \t]+\{([^{}]+)\}\s*$/.exec(text);
+	const attributes = match && match.index > 0 ? parseAttributes(match[1]!) : undefined;
+	const title = attributes && match ? text.slice(0, match.index) : text;
+	const escaped = title.startsWith("\\") && isSpecialHeading(title.slice(1));
+	return {
+		text: escaped ? title.slice(1) : title,
+		...(escaped ? { escaped: true } : {}),
+		attributes: escaped && !attributes?.format ? { ...attributes, format: false } : attributes,
+		...(attributes && match ? { suffix: match[0].trim() } : {}),
+	};
+
+	function parseAttributes(values: string): HeadingAttributes | undefined
+	{
+		const attributes: HeadingAttributes = {};
+		for (const value of values.split(",").map(part => part.trim()))
+		{
+			if (value == "section") attributes.section = true;
+			else if (value == "no_toc") attributes.noToc = true;
+			else
+			{
+				const name = /^fmt\s*=\s*([a-z]+)$/.exec(value)?.[1];
+				const format = HEADING_FORMATS.find(format => format == name);
+				if (!format || attributes.format) return undefined;
+				attributes.format = format;
+			}
+		}
+		return attributes;
+	}
 }

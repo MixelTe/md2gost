@@ -4,12 +4,22 @@ import MarkdownIt from "markdown-it";
 import type * as Formatter from "../formatter";
 import type * as Preview from "../markdownPlugin";
 import type * as IntelliSense from "../intellisense";
+import type * as ImagePaste from "../markdownImageReplacePaste";
 
 // Exercise editor integrations in Node without requiring a running extension host.
 const settings: Record<string, unknown> = {};
+type Position = { line: number; character: number };
 class Range
 {
-	constructor(public start: { line: number; character: number }, public end: { line: number; character: number }) { }
+	start: Position;
+	end: Position;
+	constructor(start: Position, end: Position);
+	constructor(startLine: number, startCharacter: number, endLine: number, endCharacter: number);
+	constructor(start: Position | number, end: Position | number, endLine?: number, endCharacter?: number)
+	{
+		this.start = typeof start == "number" ? { line: start, character: end as number } : start;
+		this.end = typeof end == "number" ? { line: endLine!, character: endCharacter! } : end;
+	}
 }
 const stub = {
 	Range,
@@ -29,7 +39,20 @@ const stub = {
 		constructor(public contents: unknown) { }
 	},
 	TextEdit: { replace: (range: Range, newText: string) => ({ range, newText }) },
-	workspace: { getConfiguration: () => ({ get: (key: string, fallback?: unknown) => settings[key] ?? fallback }) },
+	DocumentDropOrPasteEditKind: { Empty: { append: () => ({}) } },
+	DocumentPasteEdit: class {},
+	WorkspaceEdit: class
+	{
+		filePath?: string;
+		replacement?: { range: Range; text: string };
+		createFile(uri: { path: string }) { this.filePath = uri.path; }
+		replace(_uri: unknown, range: Range, text: string) { this.replacement = { range, text }; }
+	},
+	workspace: {
+		getConfiguration: () => ({ get: (key: string, fallback?: unknown) => settings[key] ?? fallback }),
+		getWorkspaceFolder: () => undefined,
+		fs: { stat: () => Promise.reject(new Error("File not found")) },
+	},
 	window: {},
 };
 const loader = Module as any;
@@ -37,6 +60,7 @@ const originalLoad = loader._load;
 let formatter: typeof Formatter;
 let preview: typeof Preview;
 let intellisense: typeof IntelliSense;
+let imagePaste: typeof ImagePaste;
 try
 {
 	loader._load = function (name: string, ...args: any[])
@@ -46,6 +70,7 @@ try
 	formatter = require("../formatter");
 	preview = require("../markdownPlugin");
 	intellisense = require("../intellisense");
+	imagePaste = require("../markdownImageReplacePaste");
 }
 finally { loader._load = originalLoad; }
 
@@ -72,6 +97,29 @@ suite("editor integrations", () =>
 	{
 		for (const key of Object.keys(settings)) delete settings[key];
 		settings["formatter.replaceEmDash"] = true;
+	});
+
+	test("wraps pasted image paths with spaces and preserves angle brackets already present", async () =>
+	{
+		settings["copyFiles.destination"] = { "*": "my images/" };
+		const provider = new imagePaste.MarkdownImageReplacePasteProvider();
+		const uri = { path: "/project/report.g.md", with: (change: { path: string }) => ({ ...uri, ...change }) };
+		const data = [["image/png", { asFile: () => ({ name: "my photo.png", data: async () => new Uint8Array() }) }]];
+		for (const [source, target, expected] of [
+			['![Figure]( "Title"){400}', "my images/my photo.png", '![Figure](<my images/my photo.png> "Title"){400}'],
+			['![Figure](<> "Title"){400}', "my images/my photo.png", '![Figure](<my images/my photo.png> "Title"){400}'],
+			['![Figure](<my images/previous.png#mark> "Title"){400}', "my images/previous1.png", '![Figure](<my images/previous1.png#mark> "Title"){400}'],
+			["![Figure](images/previous.png){400}", "images/previous1.png", "![Figure](images/previous1.png){400}"],
+		])
+		{
+			const document = { uri, lineAt: () => ({ text: source }) };
+			const edits = await provider.provideDocumentPasteEdits(document as any, [new Range(0, 1, 0, 1)] as any,
+				data as any, {} as any, { isCancellationRequested: false } as any);
+			const edit = edits?.[0]?.additionalEdit as unknown as InstanceType<typeof stub.WorkspaceEdit>;
+			assert.equal(edit.filePath, `/project/${target}`);
+			const { range, text } = edit.replacement!;
+			assert.equal(source.slice(0, range.start.character) + text + source.slice(range.end.character), expected);
+		}
 	});
 
 	test("completes the NBSP block, its groups and the common switch", () =>
@@ -265,6 +313,48 @@ suite("editor integrations", () =>
 		assert.equal((html.match(/class="md2gost_toc-entry"/g) || []).length, 2);
 		assert.ok(html.includes('href="#реферат"'));
 		assert.doesNotMatch(html, /Отчет #|\\РЕФЕРАТ/);
+	});
+
+	test("previews heading attributes and keeps them in the Markdown formatter", async () =>
+	{
+		const md = new MarkdownIt();
+		preview.markdownItPlugin(md);
+		const source = [
+			"# СОДЕРЖАНИЕ", "",
+			"# ГЛОССАРИЙ {section, fmt=terms}", "", "Авторское **введение**.", "", "- API: интерфейс", "",
+			"# СОКРАЩЕНИЯ {fmt=abbreviations, no_toc}", "", "- БД — база данных.", "",
+			String.raw`# \ТЕРМИНЫ И ОПРЕДЕЛЕНИЯ {section, no_toc}`, "", "Обычный текст.",
+		].join("\n");
+		const env = { currentDocument: { fsPath: "test.g.md" } };
+		const html = md.render(source, env);
+		assert.match(html, /<h1 class="md2gost_section-heading">ГЛОССАРИЙ<\/h1>/);
+		assert.match(html, /<p>Авторское <strong>введение<\/strong>\.<\/p>\s*<table>/);
+		assert.match(html, /<td>API<\/td>\s*<td>интерфейс<\/td>/);
+		assert.match(html, /<p>БД [–—] база данных<\/p>/);
+		assert.equal((html.match(/class="md2gost_toc-entry"/g) || []).length, 1);
+		assert.doesNotMatch(html, /fmt=|no_toc|применяются следующие термины/);
+		const formatted = await format(source);
+		assert.ok(formatted.includes("# ГЛОССАРИЙ {section, fmt=terms}"));
+		assert.ok(formatted.includes(String.raw`# \ТЕРМИНЫ И ОПРЕДЕЛЕНИЯ {section, no_toc}`));
+	});
+
+	test("previews custom contents, abstracts and sources and formats their bodies", async () =>
+	{
+		const md = new MarkdownIt();
+		preview.markdownItPlugin(md);
+		const source = [
+			"# Обложка {fmt=titlepage}", "", "# Резюме {fmt=abstract}", "", "ключевые слова.", "",
+			"# Разделы {fmt=toc}", "", "# Глава", "", "# Библиография {fmt=sources}", "", "[book] Книга — описание.", "",
+			"# Дополнения {fmt=appendices}", "", "## Детали",
+		].join("\n");
+		const html = md.render(source, { currentDocument: { fsPath: "test.g.md" } });
+		assert.match(html, /<h1>Разделы<\/h1>\s*<div class="md2gost_toc">/);
+		assert.equal((html.match(/class="md2gost_toc-entry"/g) || []).length, 3);
+		assert.match(html, /<h1>Резюме<\/h1>\s*<p>Отчет #/);
+		assert.match(html, /<h1>Библиография<\/h1>\s*<ul>\s*<li>/);
+		const formatted = await format(source);
+		assert.match(formatted, /# Резюме \{fmt=abstract\}\n\nКЛЮЧЕВЫЕ СЛОВА/);
+		assert.match(formatted, /# Библиография \{fmt=sources\}\n\n\[book\] Книга — описание\./);
 	});
 
 	test("preview supports aliases, hanging TOC titles and custom link styles", () =>

@@ -832,6 +832,7 @@
 <w:bottom w:val="single" w:sz="4" w:space="1" w:color="auto"/>
 <w:right w:val="single" w:sz="4" w:space="4" w:color="auto"/>
 </w:pBdr>
+<w:suppressAutoHyphens/>
 <w:spacing w:line="240" w:lineRule="auto"/>
 <w:ind w:firstLine="0"/>
 <w:contextualSpacing/>

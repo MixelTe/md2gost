@@ -174,7 +174,7 @@ suite("parser and runifier", () =>
 		const doc = await parseMD(file);
 		assert.equal(doc.title, "Report");
 		assert.deepEqual(doc.nodes.slice(0, 3).map(n => n.type), ["title", "text", "code"]);
-		assert.deepEqual(doc.nodes[0], { type: "title", text: "Heading", level: 1, sourceLine: 1, notSpecial: undefined });
+		assert.deepEqual(doc.nodes[0], { type: "title", text: "Heading", level: 1, sourceLine: 1 });
 		assert.equal((doc.nodes[1] as any).text, "first\nsecond");
 		const code = doc.nodes.find(n => n.type == "code")! as any;
 		assert.deepEqual(code, { type: "code", lang: "ts", title: "Sample", code: "\n  **literal**\n", sourceLine: 6 });

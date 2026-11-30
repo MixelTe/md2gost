@@ -41,6 +41,18 @@ suite("DOCX serializer", () =>
 		assert.match(xml(zip, "word/document.xml"), /<w:instrText\b[^>]*>TOC\b/);
 	}));
 
+	test("suppresses automatic hyphenation in listing paragraphs", async () => withTempDir(async dir =>
+	{
+		const input = await writeMarkdown(dir, "!!rule hyphenation\n\nBody text.\n\n```\nlongIdentifier\n```");
+		const output = path.join(dir, "hyphenation.docx");
+		await serializeDocx(runifyDoc(await parseMD(input)), output, dir, assets, dir);
+		const zip = openDocx(output);
+		assert.match(xml(zip, "word/settings.xml"), /<w:autoHyphenation\b[^>]*\/>/);
+		const styles = xml(zip, "word/styles.xml").match(/<w:style\b[^>]*>.*?<\/w:style>/gs)!;
+		assert.match(styles.find(style => style.includes('w:styleId="ListingCode"'))!, /<w:suppressAutoHyphens\/>/);
+		assert.doesNotMatch(styles.find(style => style.includes('w:styleId="a2"'))!, /<w:suppressAutoHyphens\b/);
+	}));
+
 	test("keeps block gaps when body paragraphs have no after-spacing", async () => withTempDir(async dir =>
 	{
 		await writePng(dir, "figure.PNG");

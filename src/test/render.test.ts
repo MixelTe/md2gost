@@ -12,6 +12,32 @@ const office = require("../office") as typeof Office;
 
 suite("Word table of contents", () =>
 {
+	test("excludes selected headings when updating the table of contents in Word", async function ()
+	{
+		if (process.platform != "win32" || process.env.MD2GOST_TEST_WORD != "1") return this.skip();
+		this.timeout(180000);
+		await withTempDir(async dir =>
+		{
+			const input = await writeMarkdown(dir, [
+				"# Custom contents {fmt=toc}", "", "# INCLUDED SECTION {section}", "", "Body.", "",
+				"# EXCLUDED SECTION {section, no_toc}", "", "Body.", "",
+				"## INCLUDED SUBSECTION", "", "## EXCLUDED SUBSECTION {no_toc}",
+			].join("\n"));
+			const output = path.join(dir, "toc.docx");
+			const result = await render({ file: input, output, assets: path.resolve("assets"), engine: "word" });
+			assert.equal(result.err, undefined);
+			const document = xml(openDocx(output), "word/document.xml");
+			const entries = document.match(/<w:p\b[^>]*>.*?<\/w:p>/gs)!.filter(p => p.includes("PAGEREF"));
+			assert.equal(entries.length, 2);
+			assert.ok(entries.some(entry => entry.includes("INCLUDED SECTION")));
+			assert.ok(entries.some(entry => entry.includes("INCLUDED SUBSECTION")));
+			assert.ok(entries.every(entry => !entry.includes("EXCLUDED")));
+			assert.ok(document.includes("Custom contents"));
+			assert.ok(document.includes("EXCLUDED SECTION"));
+			assert.ok(document.includes("EXCLUDED SUBSECTION"));
+		});
+	});
+
 	test("keeps heading and page-number tabs separate", async function ()
 	{
 		if (process.platform != "win32" || process.env.MD2GOST_TEST_WORD != "1") return this.skip();

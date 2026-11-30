@@ -133,6 +133,7 @@ async function processInclude(node: INodeInclude, variables: JSONDict | undefine
 	{
 		oldpath = oldpath.trim();
 		oldpath = trimEnd(trimStart(oldpath, "<", '"'), ">", '"');
+		if (!oldpath.trim()) return "";
 		const newpath = !isLocalFilePath(oldpath) ? oldpath : path.relative(ctx.workdir, resolvePath(oldpath, dir)).split(path.sep).join("/");
 		if (newpath.includes(" ")) return `<${newpath}>`;
 		return newpath;

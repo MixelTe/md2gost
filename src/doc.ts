@@ -1,3 +1,5 @@
+import type { HeadingAttributes } from "./sections";
+
 export class Doc
 {
 	public nodes: DocNode[] = [];
@@ -83,9 +85,9 @@ export class Doc
 	{
 		this.nodes.push({ type: "text", text, sourceLine });
 	}
-	public appendTitle(text: string, level: number, sourceLine: number, notSpecial?: boolean)
+	public appendTitle(text: string, level: number, sourceLine: number, attributes?: HeadingAttributes)
 	{
-		this.nodes.push({ type: "title", text, level, sourceLine, notSpecial });
+		this.nodes.push({ type: "title", text, level, sourceLine, ...(attributes ? { attributes } : {}) });
 	}
 	public appendNode(node: DocNode)
 	{
@@ -183,8 +185,7 @@ export interface NodeTitle
 	text: string,
 	level: number,
 	center?: boolean,
-	/** Keeps a conventional section name as an ordinary heading. */
-	notSpecial?: boolean,
+	attributes?: HeadingAttributes,
 }
 
 export interface NodePageBreak

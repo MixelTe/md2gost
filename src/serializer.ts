@@ -11,6 +11,8 @@ const STYLE_table_title = "TableCaption";
 const STYLE_code_title = "ListingCaption";
 const STYLE_code = "ListingCode";
 
+const noTocStyleId = (level: number) => `md2gostNoTocHeading${level}`;
+
 type IListItem = DeepWriteable<INumberingOptions>["config"][number];
 type IListItemLevel = IListItem["levels"][number];
 export async function serializeDocx(doc: RunicDoc, fout: string, workdir: string, assets: string, checkFilesIsInsidePath: string | false, logwarn: (msg: string) => void = console.warn)
@@ -182,7 +184,7 @@ export async function serializeDocx(doc: RunicDoc, fout: string, workdir: string
 					if (styles.uppercase) node.text.forEach(r => r.text = r.text.toUpperCase());
 					return new Paragraph({
 						children: renderText(node.text, node.sourceLine, styles.size),
-						style: `${node.level}`,
+						style: node.attributes?.noToc && node.level > 0 ? noTocStyleId(node.level) : `${node.level}`,
 						...(node.center ? { alignment: "center", indent: { firstLine: 0 } } : {}),
 						...(!node.center && node.level != 0 && styles.indent_full ? { indent: { firstLine: 0, left: convertMillimetersToTwip(12.5) } } : {}),
 						spacing: {
@@ -695,10 +697,13 @@ function addListItemLevel(levels: IListItemLevel[], level: number, startIndex: n
 				},
 			} : {}),
 			paragraph: {
+				// Bibliography text starts at the second half-inch tab. Wrapped lines use the margin.
+				...(alternativeStyle ? { leftTabStop: convertMillimetersToTwip(25.4 + 5 * indent) } : {}),
 				indent: {
 					left: convertMillimetersToTwip(left + 5 * indent),
-					hanging: convertMillimetersToTwip(longList && !alternativeStyle ? 8 : 5),
-					...(alternativeStyle ? { firstLine: convertMillimetersToTwip(12.5) } : {}),
+					...(alternativeStyle
+						? { firstLine: convertMillimetersToTwip(12.5) }
+						: { hanging: convertMillimetersToTwip(longList ? 8 : 5) }),
 				},
 			},
 		},
@@ -1139,6 +1144,14 @@ function genXml_style(assets: string, doc: RunicDoc): string
 			return xml;
 		});
 	}
+
+	const noTocLevels = new Set(doc.nodes.flatMap(node =>
+		node.type == "title" && node.attributes?.noToc && node.level > 0 ? [node.level] : [],
+	));
+	if (noTocLevels.size)
+		xml = xml.replace("</w:styles>", [...noTocLevels].map(level =>
+			`<w:style w:type="paragraph" w:customStyle="1" w:styleId="${noTocStyleId(level)}"><w:name w:val="md2gost heading ${level} without TOC"/><w:basedOn w:val="${level}"/><w:pPr><w:outlineLvl w:val="9"/></w:pPr></w:style>`,
+		).join("") + "</w:styles>");
 
 	return xml;
 

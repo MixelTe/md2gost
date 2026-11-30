@@ -2,7 +2,7 @@ import { type CancellationToken, type FormattingOptions, type TextDocument, Rang
 import MarkdownIt, { type Token } from "markdown-it";
 import { protectCodeSpans, transformProse } from "./inline";
 import { parseLine } from "./parser";
-import { isSourceHeading, parseHeadingText, SPECIAL_HEADINGS } from "./sections";
+import { getHeadingFormat, parseHeadingText, SPECIAL_HEADINGS } from "./sections";
 import { parseTable, stringifyTable } from "./tableEditor";
 import { repeat, trimEnd } from "./utils";
 
@@ -33,6 +33,9 @@ export async function md_formatter(document: TextDocument, range: Range, options
 		const line = document.lineAt(i);
 		const text = line.text;
 		const textTrim = line.text.trim().replaceAll(/\s+/g, " ");
+		const m_header = /^(#+)\s+(.*)/.exec(text);
+		const heading = m_header && (gmd ? parseHeadingText(m_header[2]) : { text: m_header[2] });
+		const formattedHeading = heading && `${m_header![1]} ${heading.escaped ? "\\" : ""}${clearText(heading.text)}${heading.suffix ? " " + heading.suffix : ""}`;
 
 		if (gmd)
 		{
@@ -96,9 +99,10 @@ export async function md_formatter(document: TextDocument, range: Range, options
 				}
 				i = startI;
 			}
-			if (textTrim.toUpperCase() == "# РЕФЕРАТ")
+			const format = heading && getHeadingFormat(heading, m_header![1].length);
+			if (heading && format == "abstract")
 			{
-				applyNewText("# РЕФЕРАТ");
+				applyNewText(heading.attributes?.format || heading.suffix ? formattedHeading! : "# РЕФЕРАТ");
 				const startI = i;
 				while (true)
 				{
@@ -117,8 +121,9 @@ export async function md_formatter(document: TextDocument, range: Range, options
 				}
 				continue;
 			}
-			if (textTrim.startsWith("# ") && isSourceHeading(textTrim.slice(2)))
+			if (heading && format == "sources")
 			{
+				applyNewText(heading.attributes?.format || heading.suffix ? formattedHeading! : `# ${heading.text.trim().toUpperCase()}`);
 				while (i < range.end.line)
 				{
 					i++;
@@ -128,6 +133,7 @@ export async function md_formatter(document: TextDocument, range: Range, options
 					const { prefix } = parseLine(text);
 					if (prefix != "") { i--; break; }
 				}
+				continue;
 			}
 			const header = SPECIAL_HEADINGS.map(value => "# " + value).find(value => value == textTrim.toUpperCase());
 			if (header)
@@ -136,11 +142,9 @@ export async function md_formatter(document: TextDocument, range: Range, options
 				continue;
 			}
 		}
-		const m_header = /^(#+)\s+(.*)/.exec(text);
-		if (m_header)
+		if (formattedHeading)
 		{
-			const heading = gmd ? parseHeadingText(m_header[2]) : { text: m_header[2] };
-			applyNewText(`${m_header[1]} ${heading.notSpecial ? "\\" : ""}${clearText(heading.text)}`);
+			applyNewText(formattedHeading);
 			continue;
 		}
 

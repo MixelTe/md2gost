@@ -13,6 +13,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 ### Security
 
+## [1.8.0] - 2026-11-30
+### Added
+- heading attributes for standalone structural sections, exclusion from the table of contents, and explicit formats for all built-in sections
+- custom introductory paragraphs for terms and abbreviations sections
+### Changed
+- update the report-writing skill with a final editorial pass, relative paths and reference ranges, and source rules for practical reports
+### Fixed
+- suppress automatic hyphenation in code listings when `!!rule hyphenation` is enabled
+- restore bibliography indentation, with the number and entry start aligned on the first line and wrapped lines at the left margin
+- wrap pasted image destinations with spaces and preserve empty image destinations when expanding Markdown templates
+
 ## [1.7.2] - 2026-11-27
 ### Fixed
 - left-align table-of-contents entries and reserve room for dotted leaders and page numbers when long headings wrap

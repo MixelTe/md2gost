@@ -1,4 +1,4 @@
-import { isSourceHeading, isTocHeading } from "./sections";
+import { FORMAT_INTROS, getHeadingFormat } from "./sections";
 import { tableRow, type Doc, type DocNode, type NodeList } from "./doc";
 import { trimEnd } from "./utils";
 
@@ -15,17 +15,22 @@ export function enrichDoc(doc: Doc, logwarn: (msg: string) => void = console.war
 	for (let i = 0; i < doc.nodes.length; i++)
 	{
 		const node = doc.nodes[i]!;
-		if (node.type == "title" && node.notSpecial) continue;
-		if (node.type == "title" && node.level == 1 && node.text.toUpperCase().startsWith("ТИТУЛЬНИК"))
+		const format = node.type == "title" ? getHeadingFormat(node, node.level) : undefined;
+		if (node.type == "title" && node.attributes?.section)
 		{
-			doc.nodes.splice(i, 1, { type: "text", text: node.text.toUpperCase(), sourceLine: node.sourceLine });
+			node.center = true;
+			doc.nodes.splice(i++, 0, automaticBreak(node.sourceLine));
+		}
+		if (node.type == "title" && format && !node.attributes?.format) node.text = node.text.toUpperCase();
+		if (node.type == "title" && format == "titlepage")
+		{
+			doc.nodes.splice(i, 1, { type: "text", text: node.text, center: node.center, sourceLine: node.sourceLine });
 			doc.nodes.splice(i + 1, 0, automaticBreak(node.sourceLine));
 			i++;
 		}
-		else if (node.type == "title" && node.level == 1 && node.text.toUpperCase() == "РЕФЕРАТ")
+		else if (node.type == "title" && format == "abstract")
 		{
 			node.level = 0;
-			node.text = node.text.toUpperCase();
 			const nextNode = doc.nodes[i + 1];
 			if (nextNode?.type == "text")
 			{
@@ -36,18 +41,19 @@ export function enrichDoc(doc: Doc, logwarn: (msg: string) => void = console.war
 			while (i + 1 < doc.nodes.length && doc.nodes[i + 1]?.type != "title") i++;
 			doc.nodes.splice(i + 1, 0, automaticBreak(node.sourceLine));
 		}
-		else if (node.type == "title" && node.level == 1 && isTocHeading(node.text))
+		else if (node.type == "title" && format == "toc")
 		{
 			node.level = 0;
-			node.text = node.text.toUpperCase();
 			doc.nodes.splice(i + 1, 0, { type: "tableOfContents", sourceLine: node.sourceLine });
 		}
-		else if (node.type == "title" && node.level == 1 && node.text.toUpperCase() == "ТЕРМИНЫ И ОПРЕДЕЛЕНИЯ")
+		else if (node.type == "title" && format == "terms")
 		{
-			node.center = true;
-			node.text = node.text.toUpperCase();
-			const warn = (ln: number) => warnAt(ln, "Wrong format of ТЕРМИНЫ И ОПРЕДЕЛЕНИЯ");
-			const list = doc.nodes[i + 1];
+			const std = !node.attributes?.format;
+			if (std) node.center = true;
+			const warn = (ln: number) => warnAt(ln, "Wrong format of " + node.text);
+			const hasIntro = doc.nodes[i + 1]?.type == "text";
+			const listIndex = i + (hasIntro ? 2 : 1);
+			const list = doc.nodes[listIndex];
 			if (list?.type != "list") { warn(node.sourceLine); continue; }
 			const rows: DocNode[][] = [tableRow(list.sourceLine, "Термин", "Определение")];
 			const align = ["l" as const, "l" as const];
@@ -58,16 +64,18 @@ export function enrichDoc(doc: Doc, logwarn: (msg: string) => void = console.war
 				if (i < 0) { warn(item.sourceLine); continue; }
 				rows.push(tableRow(item.sourceLine, item.text.slice(0, i).trim(), item.text.slice(i + 1).trim()));
 			}
-			doc.nodes.splice(i + 1, 1, { type: "text", text: "В настоящем отчете применяются следующие термины с соответствующими определениями.", sourceLine: node.sourceLine });
-			doc.nodes.splice(i + 2, 0, { type: "table", align, rows, normalFontSize: true, tags: ["definitions_table"], sourceLine: node.sourceLine });
-			doc.nodes.splice(i + 3, 0, automaticBreak(node.sourceLine));
+			doc.nodes.splice(listIndex, 1, { type: "table", align, rows, normalFontSize: true, tags: ["definitions_table"], sourceLine: node.sourceLine });
+			if (std) doc.nodes.splice(listIndex + 1, 0, automaticBreak(node.sourceLine));
+			if (!hasIntro) doc.nodes.splice(listIndex, 0, { type: "text", text: FORMAT_INTROS.terms, sourceLine: node.sourceLine });
 		}
-		else if (node.type == "title" && node.level == 1 && node.text.toUpperCase() == "ПЕРЕЧЕНЬ СОКРАЩЕНИЙ И ОБОЗНАЧЕНИЙ")
+		else if (node.type == "title" && format == "abbreviations")
 		{
-			node.center = true;
-			node.text = node.text.toUpperCase();
-			const warn = (ln: number) => warnAt(ln, "Wrong format of ПЕРЕЧЕНЬ СОКРАЩЕНИЙ И ОБОЗНАЧЕНИЙ");
-			const list = doc.nodes[i + 1];
+			const legacy = !node.attributes?.format;
+			if (legacy) node.center = true;
+			const warn = (ln: number) => warnAt(ln, "Wrong format of " + node.text);
+			const hasIntro = doc.nodes[i + 1]?.type == "text";
+			const listIndex = i + (hasIntro ? 2 : 1);
+			const list = doc.nodes[listIndex];
 			if (list?.type != "list") { warn(node.sourceLine); continue; }
 			const items: DocNode[] = [];
 			for (const item of list.items)
@@ -75,14 +83,13 @@ export function enrichDoc(doc: Doc, logwarn: (msg: string) => void = console.war
 				if (item.type != "listItem") { warn(item.sourceLine); continue; }
 				items.push({ type: "text", text: trimEnd(item.text, "."), noIndent: true, noMargin: true, sourceLine: item.sourceLine });
 			}
-			doc.nodes.splice(i + 1, 1, { type: "text", text: "В настоящем отчете применяют следующие сокращения и обозначения.", sourceLine: node.sourceLine });
-			doc.nodes.splice(i + 2, 0, automaticBreak(node.sourceLine));
-			doc.nodes.splice(i + 2, 0, ...items);
+			if (!hasIntro) items.unshift({ type: "text", text: FORMAT_INTROS.abbreviations, sourceLine: node.sourceLine });
+			if (legacy) items.push(automaticBreak(node.sourceLine));
+			doc.nodes.splice(listIndex, 1, ...items);
 		}
-		else if (node.type == "title" && node.level == 1 && node.text.toUpperCase() == "ВВЕДЕНИЕ")
+		else if (node.type == "title" && format == "introduction")
 		{
 			node.center = true;
-			node.text = node.text.toUpperCase();
 			for (let j = i + 1; j < doc.nodes.length; j++)
 			{
 				const node = doc.nodes[j];
@@ -93,17 +100,15 @@ export function enrichDoc(doc: Doc, logwarn: (msg: string) => void = console.war
 				}
 			}
 		}
-		else if (node.type == "title" && node.level == 1 && node.text.toUpperCase() == "ЗАКЛЮЧЕНИЕ")
+		else if (node.type == "title" && format == "conclusion")
 		{
 			node.center = true;
-			node.text = node.text.toUpperCase();
 			doc.nodes.splice(i, 0, automaticBreak(node.sourceLine));
 			i++;
 		}
-		else if (node.type == "title" && node.level == 1 && isSourceHeading(node.text))
+		else if (node.type == "title" && format == "sources")
 		{
 			node.center = true;
-			node.text = node.text.toUpperCase();
 			doc.nodes.splice(i++, 0, automaticBreak(node.sourceLine));
 
 			const nextNode = doc.nodes[i + 1];
@@ -140,11 +145,10 @@ export function enrichDoc(doc: Doc, logwarn: (msg: string) => void = console.war
 			if (list.items.length > 0)
 				doc.nodes.splice(startI, i - startI + 1, list);
 		}
-		else if (node.type == "title" && node.level == 1 && node.text.toUpperCase() == "ПРИЛОЖЕНИЯ")
+		else if (node.type == "title" && format == "appendices")
 		{
 			node.level = 0;
 			node.center = true;
-			node.text = node.text.toUpperCase();
 			doc.nodes.splice(i++, 0, automaticBreak(node.sourceLine));
 			for (let j = i + 1; j < doc.nodes.length; j++)
 			{

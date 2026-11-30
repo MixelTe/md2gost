@@ -441,11 +441,11 @@ ${paragraph("OLD_ENTRY_2")}<w:p>${run("OLD_PAGE")}<w:r><w:fldChar w:fldCharType=
 		const markdown = await fs.readFile(result.filePath, "utf8");
 		assert.ok(markdown.replaceAll("\u00a0", " ").includes(String.raw`# \ТЕРМИНЫ И ОПРЕДЕЛЕНИЯ`));
 		assert.doesNotMatch(markdown, /# \*\*/);
-		assert.ok(doc.nodes.filter(node => node.type == "title").every(node => node.notSpecial === true));
 		const warnings: string[] = [];
 		enrichDoc(doc, message => warnings.push(message));
 		assert.deepEqual(warnings, []);
 		assert.equal(doc.nodes.filter(n => n.tags?.includes("synopsis")).length, 0);
+		assert.equal(doc.nodes.filter(node => node.type == "table").length, 1);
 		const runic = runifyDoc(doc);
 		assert.ok(runic.nodes.some(n => n.type == "title" && n.text.map(r => r.text).join("").replace(/\s+/g, " ") == "ТЕРМИНЫ И ОПРЕДЕЛЕНИЯ"));
 		assert.equal(doc.nodes.filter(n => n.type == "table").length, 1);

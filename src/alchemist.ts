@@ -1,4 +1,5 @@
 import type { DocNode, NodeList, NodeTable, NodeText, NodeTitle, Rune, RunicDoc, Runify } from "./doc";
+import { getHeadingFormat } from "./sections";
 import { repeat, toCapitalCase } from "./utils";
 
 const APPENDIX_NAME = "АБВГДЕЖИКЛМНПРСТУФХЦШЩЭЮЯ";
@@ -70,7 +71,7 @@ export function alchemist(doc: RunicDoc, logwarn: (msg: string) => void = consol
 		if (node.tags && node.type == "text" && node.tags.includes("synopsis"))
 			synopsis = node;
 
-		if (node.type == "title")
+		if (node.type == "title" && (!node.attributes?.section || isAppendixHeading(node)))
 		{
 			for (let i = 1; i <= 6; i++)
 			{
@@ -158,7 +159,8 @@ export function alchemist(doc: RunicDoc, logwarn: (msg: string) => void = consol
 
 	function isAppendixHeading(node: Runify<DocNode>)
 	{
-		return node.type == "title" && node.level == 0 && node.text.map(r => r.text).join("").trim().toUpperCase() == "ПРИЛОЖЕНИЯ";
+		return node.type == "title" && node.level == 0
+			&& getHeadingFormat({ ...node, text: node.text.map(r => r.text).join("") }, 1) == "appendices";
 	}
 
 	function getSectionPrefixes()
@@ -168,7 +170,7 @@ export function alchemist(doc: RunicDoc, logwarn: (msg: string) => void = consol
 			for (const node of doc.nodes)
 			{
 				if (isAppendixHeading(node)) break;
-				if (node.type != "title" || node.level == 0) continue;
+				if (node.type != "title" || node.level == 0 || node.attributes?.section) continue;
 				const text = node.text.map(rune => !rune.type || rune.type == "text" ? rune.text : "\uFFFC").join("");
 				const match = /^\s*(\d+)\.?(?=\s|$)/.exec(text);
 				const num = Number(match?.[1]);
@@ -180,7 +182,7 @@ export function alchemist(doc: RunicDoc, logwarn: (msg: string) => void = consol
 		let inAppendix = false;
 		for (const node of doc.nodes)
 		{
-			if (node.type != "title") continue;
+			if (node.type != "title" || (node.attributes?.section && !isAppendixHeading(node))) continue;
 			if (node.level == 0) l1 = 0;
 			if (isAppendixHeading(node))
 			{
