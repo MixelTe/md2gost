@@ -2,12 +2,43 @@ import path from "path";
 import { CodeLens, CompletionItem, CompletionItemKind, Diagnostic, DiagnosticSeverity, DocumentDropEdit, EventEmitter, Hover, InlayHint, InlayHintKind, InlineCompletionItem, languages, MarkdownString, Range, SnippetString, Uri, window, workspace, type CancellationToken, type CodeLensProvider, type DataTransfer, type DocumentDropEditProvider, type ExtensionContext, type Position, type TextDocument, type TextEditor } from "vscode";
 import type { NbspGroup } from "./doc";
 import { isEscaped } from "./inline";
+import { AMP_CODES } from "./parser";
 import { choice, repeat } from "./utils";
+
+const entityCompletions = {
+	...AMP_CODES,
+	"&nbsp;": "Неразрывный пробел",
+	"&Tab;": "Табуляция",
+	"&Star;": "*",
+	"&shy;": "Мягкий перенос",
+	"&#x200B;": "Удаляется при экспорте",
+};
+const commonEntityCodes = [
+	"&nbsp;", "&laquo;", "&raquo;", "&amp;", "&lt;", "&gt;", "&#124;",
+	"&deg;", "&times;", "&plusmn;", "&hellip;", "&shy;", "&#x200B;",
+] satisfies (keyof typeof entityCompletions)[];
 
 export function md_completion(document: TextDocument, position: Position): CompletionItem[] | undefined
 {
 	const line = document.lineAt(position);
 	const linePrefix = line.text.slice(0, position.character);
+	const entityPrefix = /&[a-zA-Z0-9#]*$/.exec(linePrefix);
+	if (entityPrefix && !isEscaped(linePrefix, entityPrefix.index))
+	{
+		const suffix = /^[a-zA-Z0-9#]*;/.exec(line.text.slice(position.character))?.[0] || "";
+		const range = new Range(position.line, entityPrefix.index, position.line, position.character + suffix.length);
+		return Object.entries(entityCompletions)
+			.filter(([code]) => code.startsWith(entityPrefix[0]))
+			.map(([code, description]) =>
+			{
+				const item = new CompletionItem({ label: code, description }, CompletionItemKind.Constant);
+				item.insertText = code;
+				item.range = range;
+				const priority = commonEntityCodes.findIndex(commonCode => commonCode == code);
+				item.sortText = priority >= 0 ? "0_" + String(priority).padStart(2, "0") : "1_" + code.toLowerCase();
+				return item;
+			});
+	}
 	// if (!linePrefix.startsWith("!")) return;
 	const res = [] as CompletionItem[];
 	if (linePrefix == "!" || linePrefix == "")
@@ -1253,7 +1284,7 @@ const Rules: Record<string, RuleBlock | Rule> = {
 			type: "block",
 			options: ["nbsp"],
 			short: "Автоматическая типографика",
-			doc: "Управление автоматическими неразрывными пробелами. Явные `&nbsp;` сохраняются.",
+			doc: "Управление автоматическими неразрывными пробелами и дефисами. Явные `&nbsp;` и `‑` сохраняются.",
 			rules: {
 				nbsp_short_words: nbspRule("short_words", "Короткие служебные слова", "Связывает короткие служебные слова со следующим словом: для работы, в таблице."),
 				nbsp_references: nbspRule("references", "Ссылки на элементы", "Связывает названия и номера элементов: рисунок 1, рис. 2; управляет пробелами перед [ref] и [!value]."),
@@ -1263,7 +1294,9 @@ const Rules: Record<string, RuleBlock | Rule> = {
 				nbsp_years: nbspRule("years", "Годы", "Связывает год с сокращением: 2026 г., 2020–2026 гг."),
 				nbsp_initials: nbspRule("initials", "Инициалы", "Связывает инициалы и фамилию: А. С. Пушкин."),
 				nbsp_units: nbspRule("units", "Числа и единицы", "Связывает числа с единицами измерения: 10 кг, 25 %."),
-				nbsp: nbspRule("", "Все автоматические неразрывные пробелы", "Включает или отключает все восемь групп автоматических неразрывных пробелов."),
+				nbsp_dashes: nbspRule("dashes", "Пробел перед тире", "Ставит неразрывный пробел перед тире – или —, чтобы оно осталось на одной строке с предшествующим текстом."),
+				nbsp_hyphens: nbspRule("hyphens", "Дефисы внутри слов", "Заменяет дефисы между буквами или цифрами на неразрывные, например в «веб-сервис» и UTF-8."),
+				nbsp: nbspRule("", "Все автоматические неразрывные пробелы и дефисы", "Включает или отключает все группы автоматических неразрывных пробелов и дефисов."),
 			},
 		};
 	})(),

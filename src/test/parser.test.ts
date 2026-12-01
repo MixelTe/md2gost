@@ -284,7 +284,7 @@ suite("parser and runifier", () =>
 		assert.ok(runes.some((r: any) => r.text == "[t#]" && r.mono));
 		assert.ok(runes.some((r: any) => r.text == "[f#]" && r.type == "math"));
 		assert.ok(runes.some((r: any) => r.text == "link" && r.link == "https://example.test/[c#]"));
-		assert.ok(runes.some((r: any) => r.text.includes("A – B")));
+		assert.ok(runes.some((r: any) => r.text.includes("A\u00a0– B")));
 	});
 
 	test("parses a manual formula number without creating an id", async () => withTempDir(async dir =>

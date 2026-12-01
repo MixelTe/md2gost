@@ -13,6 +13,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 ### Security
 
+## [1.8.1] - 2026-12-01
+### Added
+- separate `!!rule typography nbsp dashes` and `!!rule typography nbsp hyphens` controls for non-breaking spaces before dashes and non-breaking hyphens inside words and identifiers
+- HTML entity completion after `&` in `.g.md` files, with common entities listed first
+### Changed
+- use VS Code-style numeric suffixes such as `image-1.png` when replacing a pasted image
+- disable spelling and grammar checks in Word listing styles
+### Fixed
+- preserve appendix headings, letter numbering, and references after a bibliography spanning multiple paragraphs
+
 ## [1.8.0] - 2026-11-30
 ### Added
 - heading attributes for standalone structural sections, exclusion from the table of contents, and explicit formats for all built-in sections

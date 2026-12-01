@@ -41,7 +41,7 @@ suite("DOCX serializer", () =>
 		assert.match(xml(zip, "word/document.xml"), /<w:instrText\b[^>]*>TOC\b/);
 	}));
 
-	test("suppresses automatic hyphenation in listing paragraphs", async () => withTempDir(async dir =>
+	test("suppresses automatic hyphenation and proofing in listing styles", async () => withTempDir(async dir =>
 	{
 		const input = await writeMarkdown(dir, "!!rule hyphenation\n\nBody text.\n\n```\nlongIdentifier\n```");
 		const output = path.join(dir, "hyphenation.docx");
@@ -51,6 +51,10 @@ suite("DOCX serializer", () =>
 		const styles = xml(zip, "word/styles.xml").match(/<w:style\b[^>]*>.*?<\/w:style>/gs)!;
 		assert.match(styles.find(style => style.includes('w:styleId="ListingCode"'))!, /<w:suppressAutoHyphens\/>/);
 		assert.doesNotMatch(styles.find(style => style.includes('w:styleId="a2"'))!, /<w:suppressAutoHyphens\b/);
+		for (const id of ["ListingCode", "ListingCode0"])
+			assert.match(styles.find(style => style.includes(`w:styleId="${id}"`))!, /<w:rPr>[^]*?<w:noProof\/>[^]*?<\/w:rPr>/);
+		for (const id of ["a2", "ListingCaption"])
+			assert.doesNotMatch(styles.find(style => style.includes(`w:styleId="${id}"`))!, /<w:noProof\b/);
 	}));
 
 	test("keeps block gaps when body paragraphs have no after-spacing", async () => withTempDir(async dir =>

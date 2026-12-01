@@ -77,9 +77,11 @@ suite("real VS Code extension host", () =>
 	});
 	test("provides completion and hover through registered providers", async () =>
 	{
-		const doc = await document("completion.g.md", "!!rule typography nbsp units off\n!!rule typography ");
+		const doc = await document("completion.g.md", "!!rule typography nbsp units off\n!!rule typography \n10&");
 		const completions = await vscode.commands.executeCommand<vscode.CompletionList>("vscode.executeCompletionItemProvider", doc.uri, new vscode.Position(1, 18));
 		assert.ok(completions.items.some(item => JSON.stringify(item.label).toLowerCase().includes("nbsp")));
+		const entities = await vscode.commands.executeCommand<vscode.CompletionList>("vscode.executeCompletionItemProvider", doc.uri, new vscode.Position(2, 3), "&");
+		assert.ok(entities.items.some(item => item.insertText == "&nbsp;"));
 		const hovers = await vscode.commands.executeCommand<vscode.Hover[]>("vscode.executeHoverProvider", doc.uri, new vscode.Position(0, 24));
 		assert.ok(hovers.length > 0);
 	});

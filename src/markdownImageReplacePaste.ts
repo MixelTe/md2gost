@@ -333,11 +333,11 @@ function splitLocalReference(raw: string): { path: string; suffix: string } | un
 }
 
 /**
- * Если у markdown-картинки уже есть путь, сохраняем старое поведение:
+ * Если у markdown-картинки уже есть путь, добавляем номер через дефис:
  *
  *     ![](imgs/foo.png)
  *       ->
- *     ![](imgs/foo1.png)
+ *     ![](imgs/foo-1.png)
  *
  * Если путь пустой:
  *
@@ -373,21 +373,15 @@ async function createTarget(
 		oldUri = dir.with({ path: path.posix.resolve(dir.path, decoded) });
 	}
 
-	const dir = oldUri.with({ path: path.posix.dirname(oldUri.path) });
 	const oldName = path.posix.basename(oldUri.path);
 	const oldExt = path.posix.extname(oldName);
 	const oldStem = oldExt ? oldName.slice(0, -oldExt.length) : oldName;
 	const stem = sequenceBase(oldStem);
 
-	for (let n = 1; n < 10000; n++)
-	{
-		if (token.isCancellationRequested) return;
-		const fileName = `${stem}${n}.${extension}`;
-		const uri = dir.with({ path: path.posix.join(dir.path, fileName) });
-		if (!(await exists(uri))) return { uri, fileName, overwrite: false };
-	}
-
-	return;
+	const desiredUri = oldUri.with({ path: path.posix.join(path.posix.dirname(oldUri.path), `${stem}.${extension}`) });
+	const uri = await findAvailableTarget(desiredUri, token, 1);
+	if (!uri) return;
+	return { uri, fileName: path.posix.basename(uri.path), overwrite: false };
 }
 
 async function createTargetForEmptyPath(document: vscode.TextDocument, clipboardFileName: string, extension: string, token: vscode.CancellationToken): Promise<ImageTarget | undefined>
@@ -610,14 +604,14 @@ function replaceTransformEscapes(value: string)
  * image-2.png
  * ...
  */
-async function findAvailableTarget(desiredUri: vscode.Uri, token: vscode.CancellationToken): Promise<vscode.Uri | undefined>
+async function findAvailableTarget(desiredUri: vscode.Uri, token: vscode.CancellationToken, start = 0): Promise<vscode.Uri | undefined>
 {
 	const dir = path.posix.dirname(desiredUri.path);
 	const ext = path.posix.extname(desiredUri.path);
 	const fileName = path.posix.basename(desiredUri.path);
 	const stem = ext ? fileName.slice(0, -ext.length) : fileName;
 
-	for (let n = 0; n < 10000; n++)
+	for (let n = start; n < 10000; n++)
 	{
 		if (token.isCancellationRequested) return;
 
@@ -671,10 +665,9 @@ function makeMarkdownPath(document: vscode.TextDocument, target: vscode.Uri)
 
 function sequenceBase(stem: string)
 {
-	// foo3 -> foo, screenshot12 -> screenshot.
-	// "2024" оставляем как есть, чтобы не получить пустую базу.
-	const match = stem.match(/^(.+?\D)\d+$/);
-	return sanitizeStem(match?.[1] ?? stem) || "image";
+	// Сохраняем одну основу для foo-3 и старого имени foo3.
+	const base = /^(.+)-\d+$/.exec(stem)?.[1] ?? /^(.+?\D)\d+$/.exec(stem)?.[1] ?? stem;
+	return sanitizeStem(base) || "image";
 }
 
 function replaceBasename(oldPath: string, fileName: string)

@@ -904,83 +904,79 @@ function runifyText(text: string, rainbow = false, nbsp: NbspGroups = defaultNbs
 	;
 }
 
+export const AMP_CODES = {
+	"&#124;": "|",
+	"&amp;": "&",
+	"&shy;": "\u00AD",
+	"&laquo;": "«",
+	"&raquo;": "»",
+	"&lsaquo;": "‹",
+	"&rsaquo;": "›",
+	"&alpha;": "α",
+	"&beta;": "β",
+	"&gamma;": "γ",
+	"&delta;": "δ",
+	"&epsilon;": "ε",
+	"&zeta;": "ζ",
+	"&eta;": "η",
+	"&theta;": "θ",
+	"&iota;": "ι",
+	"&kappa;": "κ",
+	"&lambda;": "λ",
+	"&mu;": "μ",
+	"&nu;": "ν",
+	"&xi;": "ξ",
+	"&omicron;": "ο",
+	"&pi;": "π",
+	"&rho;": "ρ",
+	"&sigma;": "σ",
+	"&tau;": "τ",
+	"&upsilon;": "υ",
+	"&phi;": "φ",
+	"&chi;": "χ",
+	"&psi;": "ψ",
+	"&omega;": "ω",
+	"&Delta;": "Δ",
+	"&Sigma;": "Σ",
+	"&Omega;": "Ω",
+	"&infin;": "∞",
+	"&sum;": "∑",
+	"&prod;": "∏",
+	"&radic;": "√",
+	"&int;": "∫",
+	"&part;": "∂",
+	"&asymp;": "≈",
+	"&ne;": "≠",
+	"&lt;": "<",
+	"&gt;": ">",
+	"&le;": "≤",
+	"&ge;": "≥",
+	"&plusmn;": "±",
+	"&times;": "×",
+	"&divide;": "÷",
+	"&copy;": "©",
+	"&reg;": "®",
+	"&trade;": "™",
+	"&sect;": "§",
+	"&para;": "¶",
+	"&hellip;": "…",
+	"&bull;": "•",
+	"&middot;": "·",
+	"&deg;": "°",
+	"&euro;": "€",
+	"&pound;": "£",
+	"&yen;": "¥",
+	"&cent;": "¢",
+	"&curren;": "¤",
+	"&fnof;": "ƒ",
+	"&permil;": "‰",
+};
+const ampCodeEntries = Object.entries(AMP_CODES);
+
 function replaceAmpCodes(text: string)
 {
-	const codes = {
-		"&#124;": "|",
-		"&amp;": "&",
-		"&shy;": "\u00AD",
-		"&laquo;": "«",
-		"&raquo;": "»",
-		"&lsaquo;": "‹",
-		"&rsaquo;": "›",
-		"&alpha;": "α",
-		"&beta;": "β",
-		"&gamma;": "γ",
-		"&delta;": "δ",
-		"&epsilon;": "ε",
-		"&zeta;": "ζ",
-		"&eta;": "η",
-		"&theta;": "θ",
-		"&iota;": "ι",
-		"&kappa;": "κ",
-		"&lambda;": "λ",
-		"&mu;": "μ",
-		"&nu;": "ν",
-		"&xi;": "ξ",
-		"&omicron;": "ο",
-		"&pi;": "π",
-		"&rho;": "ρ",
-		"&sigma;": "σ",
-		"&tau;": "τ",
-		"&upsilon;": "υ",
-		"&phi;": "φ",
-		"&chi;": "χ",
-		"&psi;": "ψ",
-		"&omega;": "ω",
-		"&Delta;": "Δ",
-		"&Sigma;": "Σ",
-		"&Omega;": "Ω",
-		"&infin;": "∞",
-		"&sum;": "∑",
-		"&prod;": "∏",
-		"&radic;": "√",
-		"&int;": "∫",
-		"&part;": "∂",
-		"&asymp;": "≈",
-		"&ne;": "≠",
-		"&lt;": "<",
-		"&gt;": ">",
-		"&le;": "≤",
-		"&ge;": "≥",
-		"&plusmn;": "±",
-		"&times;": "×",
-		"&divide;": "÷",
-		"&copy;": "©",
-		"&reg;": "®",
-		"&trade;": "™",
-		"&sect;": "§",
-		"&para;": "¶",
-		"&hellip;": "…",
-		"&bull;": "•",
-		"&middot;": "·",
-		"&deg;": "°",
-		"&euro;": "€",
-		"&pound;": "£",
-		"&yen;": "¥",
-		"&cent;": "¢",
-		"&curren;": "¤",
-		"&fnof;": "ƒ",
-		"&permil;": "‰",
-	};
-
-	for (const code in codes)
-	{
-		if (!Object.hasOwn(codes, code)) continue;
-		const char = codes[code as keyof typeof codes];
+	for (const [code, char] of ampCodeEntries)
 		text = text.replaceAll(code, char);
-	}
-
 	return text;
 }
 
@@ -1070,5 +1066,9 @@ export function formatTypography(text: string, groups: NbspGroups = defaultNbspG
 	}
 	if (groups.units)
 		text = text.replace(new RegExp(`(\\d)[ \\t]+(?=(?:${unitsPattern})(?=$|[^\\p{L}]))`, "giu"), `$1${NBSP}`);
-	return text.replaceAll(/(?<=[\p{L}\p{N}])-(?=[\p{L}\p{N}])/gu, NON_BREAKING_HYPHEN);
+	if (groups.dashes)
+		text = text.replaceAll(/[ \t]+(?=[–—])/g, NBSP);
+	if (groups.hyphens)
+		text = text.replaceAll(/(?<=[\p{L}\p{N}])-(?=[\p{L}\p{N}])/gu, NON_BREAKING_HYPHEN);
+	return text;
 }

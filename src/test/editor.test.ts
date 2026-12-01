@@ -8,6 +8,7 @@ import type * as ImagePaste from "../markdownImageReplacePaste";
 
 // Exercise editor integrations in Node without requiring a running extension host.
 const settings: Record<string, unknown> = {};
+const existingFiles = new Set<string>();
 type Position = { line: number; character: number };
 class Range
 {
@@ -51,7 +52,7 @@ const stub = {
 	workspace: {
 		getConfiguration: () => ({ get: (key: string, fallback?: unknown) => settings[key] ?? fallback }),
 		getWorkspaceFolder: () => undefined,
-		fs: { stat: () => Promise.reject(new Error("File not found")) },
+		fs: { stat: (uri: { path: string }) => existingFiles.has(uri.path) ? Promise.resolve({}) : Promise.reject(new Error("File not found")) },
 	},
 	window: {},
 };
@@ -96,20 +97,26 @@ suite("editor integrations", () =>
 	setup(() =>
 	{
 		for (const key of Object.keys(settings)) delete settings[key];
+		existingFiles.clear();
 		settings["formatter.replaceEmDash"] = true;
 	});
 
-	test("wraps pasted image paths with spaces and preserves angle brackets already present", async () =>
+	test("numbers pasted image files and preserves wrapped destinations and titles", async () =>
 	{
 		settings["copyFiles.destination"] = { "*": "my images/" };
+		for (const file of ["numbered.png", "numbered-1.png", "legacy1.png", "2024-1.png"])
+			existingFiles.add(`/project/images/${file}`);
 		const provider = new imagePaste.MarkdownImageReplacePasteProvider();
 		const uri = { path: "/project/report.g.md", with: (change: { path: string }) => ({ ...uri, ...change }) };
 		const data = [["image/png", { asFile: () => ({ name: "my photo.png", data: async () => new Uint8Array() }) }]];
 		for (const [source, target, expected] of [
 			['![Figure]( "Title"){400}', "my images/my photo.png", '![Figure](<my images/my photo.png> "Title"){400}'],
 			['![Figure](<> "Title"){400}', "my images/my photo.png", '![Figure](<my images/my photo.png> "Title"){400}'],
-			['![Figure](<my images/previous.png#mark> "Title"){400}', "my images/previous1.png", '![Figure](<my images/previous1.png#mark> "Title"){400}'],
-			["![Figure](images/previous.png){400}", "images/previous1.png", "![Figure](images/previous1.png){400}"],
+			['![Figure](<my images/previous.png#mark> "Title"){400}', "my images/previous-1.png", '![Figure](<my images/previous-1.png#mark> "Title"){400}'],
+			["![Figure](images/previous.png){400}", "images/previous-1.png", "![Figure](images/previous-1.png){400}"],
+			["![Figure](images/numbered-1.png)", "images/numbered-2.png", "![Figure](images/numbered-2.png)"],
+			["![Figure](images/legacy1.png)", "images/legacy-1.png", "![Figure](images/legacy-1.png)"],
+			["![Figure](images/2024-1.png)", "images/2024-2.png", "![Figure](images/2024-2.png)"],
 		])
 		{
 			const document = { uri, lineAt: () => ({ text: source }) };
@@ -129,6 +136,8 @@ suite("editor integrations", () =>
 		const choices = complete("!!rule typography nbsp ");
 		assert.ok(choices.some(item => item.insertText == "units on"));
 		assert.ok(choices.some(item => item.insertText == "references on"));
+		assert.ok(choices.some(item => item.insertText == "dashes on"));
+		assert.ok(choices.some(item => item.insertText == "hyphens on"));
 		assert.ok(choices.some(item => item.insertText == "on"));
 		assert.ok(choices.some(item => item.insertText == "off"));
 		assert.deepEqual(complete("!!rule typography nbsp units ").map(item => item.insertText), ["on", "off"]);
@@ -162,8 +171,29 @@ suite("editor integrations", () =>
 		const hover = (text: string) => intellisense.md_hover({ lineAt: () => ({ text }) } as any, { line: 0, character: text.length } as any);
 		const units = hover("!!rule typography nbsp units off")!;
 		assert.ok((units.contents as any).value.includes("10 кг"));
-		assert.equal((units.contents as any).value.includes("отключает все восемь"), false);
-		assert.ok((hover("!!rule typography nbsp off")!.contents as any).value.includes("все восемь"));
+		assert.equal((units.contents as any).value.includes("отключает все группы"), false);
+		assert.ok((hover("!!rule typography nbsp off")!.contents as any).value.includes("все группы"));
+	});
+
+	test("completes supported HTML entities after an unescaped ampersand", () =>
+	{
+		const complete = (text: string, character = text.length) => intellisense.md_completion(
+			{ lineAt: () => ({ text, range: { end: { line: 0, character: text.length } } }) } as any,
+			{ line: 0, character } as any,
+		) || [];
+		const suggestions = complete("A&");
+		const choices = suggestions.map(item => item.insertText);
+		for (const code of ["&nbsp;", "&amp;", "&laquo;", "&#124;", "&#x200B;", "&Tab;", "&Star;"])
+			assert.ok(choices.includes(code));
+		const ordered = suggestions.sort((a, b) => a.sortText!.localeCompare(b.sortText!)).map(item => item.insertText);
+		assert.deepEqual(ordered.slice(0, 7), ["&nbsp;", "&laquo;", "&raquo;", "&amp;", "&lt;", "&gt;", "&#124;"]);
+		assert.ok(ordered.indexOf("&alpha;") < ordered.indexOf("&zeta;"));
+		assert.deepEqual(complete("A&#1").map(item => item.insertText), ["&#124;"]);
+		const item = complete("A&nbsp;B", 3).find(item => item.insertText == "&nbsp;");
+		assert.equal(item?.insertText, "&nbsp;");
+		assert.deepEqual(item?.range, new Range(0, 1, 0, 7));
+		assert.equal(complete(String.raw`A\&nb`).length, 0);
+		assert.equal(complete("A&nbsp;").length, 0);
 	});
 
 	test("completes plain and typed relative references", () =>

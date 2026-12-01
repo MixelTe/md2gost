@@ -306,6 +306,39 @@ suite("main logic integration", () =>
 		assert.equal(document.includes("А-1"), false);
 	}));
 
+	test("formats appendices after a bibliography spanning multiple paragraphs", async () => withTempDir(async dir =>
+	{
+		await writePng(dir, "figure.png");
+		const input = await writeMarkdown(dir, [
+			"!!rule numbering lazy", "",
+			"# 1 Основная часть", "", "См. [first], [second] и [[book1], [book2]].", "",
+			"# СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ", "",
+			"[book1] Первый источник.", "", "[book2] Второй источник.", "",
+			"# ПРИЛОЖЕНИЯ", "",
+			"## [first] Первое", "", "См. рисунок [i#].", "", "![Первый рисунок](figure.png){20}", "",
+			"## [second] Второе", "", "![Второй рисунок](figure.png){20}",
+		].join("\n"));
+		const warnings: string[] = [];
+		const warn = (warning: string) => warnings.push(warning);
+		const doc = await parseMD(input);
+		enrichDoc(doc, warn);
+		assert.equal(doc.nodes.filter(node => node.type == "pageBreak").length, 4);
+		const runic = runifyDoc(doc);
+		alchemist(runic, warn);
+		const output = path.join(dir, "app-sections.docx");
+		await serializeDocx(runic, output, dir, path.resolve("assets"), dir, warn);
+		const document = xml(openDocx(output), "word/document.xml");
+		const content = document.replace(/<[^>]+>/g, "").replaceAll("\u00a0", " ");
+		for (const text of [
+			"См. А, Б и [1, 2].", "Первый источник.", "Второй источник.", "ПРИЛОЖЕНИЕ А", "ПРИЛОЖЕНИЕ Б",
+			"См. рисунок А.1.", "Рисунок А.1 – Первый рисунок", "Рисунок Б.1 – Второй рисунок",
+		])
+			assert.ok(content.includes(text), text);
+		const paragraphs = document.match(/<w:p\b[^>]*>.*?<\/w:p>/gs)!;
+		assert.match(paragraphs.find(p => p.includes(">ПРИЛОЖЕНИЯ</w:t>"))!, /<w:pStyle w:val="0"\/>.*<w:jc w:val="center"\/>/s);
+		assert.deepEqual(warnings, []);
+	}));
+
 	for (const [name, rules, space] of [
 		["reference spaces disabled", "!!rule typography nbsp references off", " "],
 		["all spaces disabled", "!!rule typography nbsp off", " "],

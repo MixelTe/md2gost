@@ -106,7 +106,7 @@ export class Doc
 	}
 }
 
-export const NBSP_GROUPS = ["short_words", "references", "abbreviations", "standards", "addresses", "years", "initials", "units"] as const;
+export const NBSP_GROUPS = ["short_words", "references", "abbreviations", "standards", "addresses", "years", "initials", "units", "dashes", "hyphens"] as const;
 export type NbspGroup = typeof NBSP_GROUPS[number];
 export type NbspGroups = Record<NbspGroup, boolean>;
 export function defaultNbspGroups(): NbspGroups

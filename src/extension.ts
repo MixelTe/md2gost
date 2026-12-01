@@ -67,7 +67,7 @@ export function activate(context: vscode.ExtensionContext)
 	context.subscriptions.push(vscode.languages.registerCompletionItemProvider(
 		{ language: "markdown", pattern: "**/*.g.md" },
 		{ provideCompletionItems: md_completion },
-		"!", " ", "#", "[",
+		"!", " ", "#", "[", "&",
 	));
 	context.subscriptions.push(vscode.languages.registerInlineCompletionItemProvider(
 		{ language: "markdown" },

@@ -309,6 +309,16 @@
 	<script>
 		const changelogData = [
 			{
+				date: "2026-12-01",
+				version: "v1.8.1",
+				changes: [
+					{ type: "Added", text: `Новые <a href="#" onclick="openDocs('### Автозамены')">правила типографики</a> <code>!!rule typography nbsp dashes</code> и <code>!!rule typography nbsp hyphens</code> управляют неразрывными пробелами перед тире и неразрывными дефисами внутри слов. Оба правила включены по умолчанию.` },
+					{ type: "Added", text: "После ввода <code>&amp;</code> в <code>.g.md</code> появляются подсказки HTML-сущностей. Часто используемые коды, например <code>&amp;nbsp;</code> и <code>&amp;laquo;</code>, идут первыми." },
+					{ type: "Changed", text: "В стилях листингов Word отключена проверка орфографии и грамматики." },
+					{ type: "Fixed", text: "После списка источников из нескольких абзацев раздел «ПРИЛОЖЕНИЯ» снова распознаётся." },
+				],
+			},
+			{
 				date: "2026-11-30",
 				version: "v1.8.0",
 				changes: [

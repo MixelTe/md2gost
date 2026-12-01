@@ -840,6 +840,7 @@
 </w:pPr>
 <w:rPr>
 <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New" w:cs="Courier New"/>
+<w:noProof/>
 <w:sz w:val="24"/>
 <w:szCs w:val="20"/>
 <w:lang w:val="en-US"/>
@@ -852,6 +853,7 @@
 <w:rsid w:val="0066258F"/>
 <w:rPr>
 <w:rFonts w:ascii="Courier New" w:hAnsi="Courier New" w:cs="Courier New"/>
+<w:noProof/>
 <w:sz w:val="24"/>
 <w:szCs w:val="20"/>
 <w:lang w:val="en-US"/>

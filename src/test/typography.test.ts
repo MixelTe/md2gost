@@ -60,7 +60,8 @@ suite("literal text and typography controls", () =>
 
 	const samples = {
 		short_words: "для работы", references: "рисунок 12", abbreviations: "№ 12", standards: "ГОСТ Р 123",
-		addresses: "ул. Ленина", years: "2026 г.", initials: "А. С. Пушкин", units: "10 кг",
+		addresses: "ул. Ленина", years: "2026 г.", initials: "А. С. Пушкин", units: "10 кг", dashes: "Текст – пояснение",
+		hyphens: "веб-сервис UTF-8",
 	};
 	for (const group of NBSP_GROUPS)
 		test(`controls the ${group} group independently`, () =>
@@ -68,16 +69,30 @@ suite("literal text and typography controls", () =>
 			const disabled = Object.fromEntries(NBSP_GROUPS.map(key => [key, false])) as NbspGroups;
 			assert.equal(formatTypography(samples[group], disabled), samples[group]);
 			disabled[group] = true;
-			assert.ok(formatTypography(samples[group], disabled).includes("\u00a0"));
+			assert.ok(formatTypography(samples[group], disabled).includes(group == "hyphens" ? "\u2011" : "\u00a0"));
 		});
+
+	test("binds spaced dashes to preceding text while preserving ranges and code", async () => withTempDir(async dir =>
+	{
+		const text = "**Текст** — пояснение, итог - 42, интервал 10–20, UTF-8 и `A – B`. A&nbsp;– B.";
+		const doc = await parseMD(await writeMarkdown(dir, text));
+		assert.equal((runifyDoc(doc).nodes[0] as any).text.map((r: Rune) => r.text).join(""),
+			"Текст\u00a0– пояснение, итог\u00a0– 42, интервал 10–20, UTF‑8 и A – B. A\u00a0– B.");
+		const withoutDashes = await parseMD(await writeMarkdown(dir, "!!rule typography nbsp dashes off\n\n" + text));
+		assert.equal((runifyDoc(withoutDashes).nodes[0] as any).text.map((r: Rune) => r.text).join(""),
+			"Текст – пояснение, итог – 42, интервал 10–20, UTF‑8 и A – B. A\u00a0– B.");
+		const withoutHyphens = await parseMD(await writeMarkdown(dir, "!!rule typography nbsp hyphens off\n\n" + text));
+		assert.equal((runifyDoc(withoutHyphens).nodes[0] as any).text.map((r: Rune) => r.text).join(""),
+			"Текст\u00a0– пояснение, итог\u00a0– 42, интервал 10–20, UTF-8 и A – B. A\u00a0– B.");
+	}));
 
 	test("applies global and group rules in document order and preserves explicit NBSP", async () => withTempDir(async dir =>
 	{
-		const doc = await parseMD(await writeMarkdown(dir, "!!rule typography nbsp off\n!!rule typography nbsp units on\n\nдля работы 10 кг рисунок [id] X&nbsp;Y A\u00a0B"));
+		const doc = await parseMD(await writeMarkdown(dir, "!!rule typography nbsp off\n!!rule typography nbsp units on\n\nдля работы 10 кг рисунок [id] X&nbsp;Y A\u00a0B UTF-8 веб‑сервис"));
 		assert.equal(doc.typography.nbsp.units, true);
 		assert.equal(doc.typography.nbsp.references, false);
 		const text = (runifyDoc(doc).nodes[0] as any).text.map((r: any) => r.text).join("");
-		assert.equal(text, "для работы 10\u00a0кг рисунок id X\u00a0Y A\u00a0B");
+		assert.equal(text, "для работы 10\u00a0кг рисунок id X\u00a0Y A\u00a0B UTF-8 веб‑сервис");
 		const other = await parseMD(await writeMarkdown(dir, "!!rule typography nbsp units off\n!!rule typography nbsp on"));
 		assert.ok(NBSP_GROUPS.every(key => other.typography.nbsp[key]));
 	}));

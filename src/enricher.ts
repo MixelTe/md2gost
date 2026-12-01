@@ -143,7 +143,10 @@ export function enrichDoc(doc: Doc, logwarn: (msg: string) => void = console.war
 				i++;
 			}
 			if (list.items.length > 0)
+			{
 				doc.nodes.splice(startI, i - startI + 1, list);
+				i = startI;
+			}
 		}
 		else if (node.type == "title" && format == "appendices")
 		{
