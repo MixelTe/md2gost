@@ -3,7 +3,7 @@
   "displayName": "md2gost",
   "description": "Converts markdown to docx format, trying to comply with GOST standards",
   "icon": "imgs/icon.png",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "publisher": "MixelTe",
   "license": "MIT",
   "repository": {

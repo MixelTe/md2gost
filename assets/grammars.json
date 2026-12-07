@@ -5,15 +5,15 @@
 		{
 			"comment": "[ref]",
 			"name": "constant.numeric.integer.markdown",
-			"match": "\\[[a-zA-Zа-яА-ЯёЁ_\\d#]+\\s*[+\\-]?\\s*\\d*\\](?!\\()"
+			"match": "\\[[a-zA-Zа-яА-ЯёЁ_\\d#]+ *[+\\-]? *\\d*\\](?!\\()"
 		},
 		{
 			"comment": "[!var]",
 			"name": "constant.other.placeholder.markdown",
-			"match": "\\[![a-zA-Zа-яА-ЯёЁ_\\d#]+\\s*[+\\-]?\\s*\\d*\\](?!\\()"
+			"match": "\\[![a-zA-Zа-яА-ЯёЁ_\\d#]+ *[+\\-]? *\\d*\\](?!\\()"
 		},
 		{
-			"match": "^(!!rule|!!section|!!header|!!footer|!!endheader|!!endfooter)(\\s+(.+))?\\s*$",
+			"match": "^(!!rule|!!section|!!header|!!footer|!!endheader|!!endfooter)( +(.+))? *$",
 			"captures": {
 				"1": {
 					"name": "keyword.control.magic.markdown"

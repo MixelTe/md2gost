@@ -2,8 +2,8 @@ import fs from "fs/promises";
 import path from "path";
 import { Doc, NBSP_GROUPS, defaultNbspGroups, tableRow, type AdmonitionType, type DocHeaderFooter, type DocNode, type NbspGroups, type NodeListItem, type NodeTable, type Rune, type RunicDoc } from "./doc";
 import { findClosingBackticks, isEscaped, protectLinkAddresses } from "./inline";
-import { parseHeadingText } from "./sections";
 import { createBraceScanner, preprocess, type TemplateExecOptions } from "./preprocessor";
+import { parseHeadingText } from "./sections";
 import { hslToHex, toCapitalCase, trimEnd, trimStart, type JSONDict, type JSONValue } from "./utils";
 
 export async function parseMD(file: string, variables?: JSONDict, templateOptions: TemplateExecOptions = {}, checkFilesIsInsidePath: string | false = false, signal?: AbortSignal | null, logwarn: (msg: string) => void = console.warn)
@@ -871,18 +871,38 @@ function runifyText(text: string, rainbow = false, nbsp: NbspGroups = defaultNbs
 				linebreak: i == 0 && rune.linebreak,
 			} as Rune;
 		})).flat()
-		.map(rune => rune.link || rune.mono || rune.type == "math" ? [rune] : rune.text.split(/(\[!?[a-zA-Zа-яА-ЯёЁ_\d#]+\s*[+-]?\s*\d*\])/g).map((p, i) =>
+		.map(rune =>
 		{
-			const m = /\[(!?([itcf]?#|[a-zA-Zа-яА-ЯёЁ_\d]+)(\s*[-+]\s*\d+)?)\]/.exec(p);
-			const v = m && m[1];
-			const isVal = v?.at(0) == "!";
-			return {
-				...rune,
-				text: v ? (isVal ? v.slice(1) : v) : p,
-				type: v ? (isVal ? "val" : "ref") : rune.type,
-				linebreak: i == 0 && rune.linebreak,
-			} as Rune;
-		})).flat()
+			if (rune.link || rune.mono || rune.type == "math") return [rune];
+			const runes = rune.text.split(/(\[!?[a-zA-Zа-яА-ЯёЁ_\d#]+ *[+-]? *\d*\])/g).map((p, i): Rune =>
+			{
+				const m = /\[(!?([itcf]?#|[a-zA-Zа-яА-ЯёЁ_\d]+)( *[-+] *\d+)?)\]/.exec(p);
+				const v = m && m[1];
+				const isVal = v?.at(0) == "!";
+				return {
+					...rune,
+					text: v ? (isVal ? v.slice(1) : v) : p,
+					type: v ? (isVal ? "val" : "ref") : rune.type,
+					linebreak: i == 0 && rune.linebreak,
+				};
+			});
+			// find such as "lorem [[src1], [src2], [src3]]."
+			for (let i = 1; i + 3 < runes.length; i += 2)
+			{
+				if (runes[i].type != "ref" || !runes[i - 1].text.endsWith("[")) continue;
+
+				let end = i;
+				while (/^[ \t]*,[ \t]*$/.test(runes[end + 1].text) && runes[end + 2]?.type == "ref")
+					end += 2;
+
+				if (end == i || !runes[end + 1].text.startsWith("]")) continue;
+
+				const sourceGroup = Symbol();
+				for (let j = i; j <= end; j += 2) runes[j].sourceGroup = sourceGroup;
+				i = end;
+			}
+			return runes;
+		}).flat()
 		.map((rune, i, arr) => ({
 			...rune,
 			...(!rune.mono && (!rune.type || rune.type == "text") ? {

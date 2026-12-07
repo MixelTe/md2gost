@@ -149,6 +149,7 @@ export interface Rune
 {
 	text: string,
 	type?: "text" | "ref" | "val" | "math",
+	sourceGroup?: symbol,
 	anchor?: string,
 	link?: string,
 	color?: string,

@@ -24,6 +24,7 @@ export function alchemist(doc: RunicDoc, logwarn: (msg: string) => void = consol
 		next: { resolve: (number: ObjNum) => void, warn: () => void }[],
 	}>(["i#", "t#", "c#", "f#"].map(tag => [tag, { next: [] }]));
 	const named: { [name: string]: ObjNum | { f: (n: number, prefix: string) => void, i: number, sourceLine?: number }[] } = {};
+	const sourceGroups = new Map<symbol, Rune[]>();
 	const warnAt = (line: number | undefined, message: string) => logwarn(`${line ? `Line ${doc.mapSourceLine(line)}: ` : ""}${message}`);
 	const vals: { [name: string]: ((n: number) => void)[] } = {};
 	let lastRefI = 0;
@@ -129,6 +130,12 @@ export function alchemist(doc: RunicDoc, logwarn: (msg: string) => void = consol
 	}
 
 	const sourcesCount = crystallizeSources();
+	for (const group of sourceGroups.values())
+	{
+		if (group.some(r => r.type != "text")) continue;
+		const numbers = group.map(r => Number(r.text)).sort((a, b) => a - b);
+		group.forEach((r, i) => r.text = `${numbers[i]}`);
+	}
 	for (const refs of relRefs.values())
 		refs.next.forEach(r => r.warn());
 
@@ -258,6 +265,12 @@ export function alchemist(doc: RunicDoc, logwarn: (msg: string) => void = consol
 				return;
 			}
 			if (rune.type != "ref") return;
+			if (rune.sourceGroup)
+			{
+				const group = sourceGroups.get(rune.sourceGroup);
+				if (group) group.push(rune);
+				else sourceGroups.set(rune.sourceGroup, [rune]);
+			}
 			const type = node.type;
 			const m = /^(.*?)([-+]\d+)?$/.exec(rune.text.replaceAll(/\s+/g, ""));
 			const tag = m?.[1] || "";

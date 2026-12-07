@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { alchemist } from "../alchemist";
 import { parseDocx } from "../antirender";
 import { enrichDoc } from "../enricher";
+import { render } from "../main";
 import { parseMD, runifyDoc } from "../parser";
 import { preprocess } from "../preprocessor";
 import { serializeDocx } from "../serializer";
@@ -108,6 +109,32 @@ suite("main logic integration", () =>
 		assert.match(bibliography, /<w:tab w:val="left" w:pos="1440"\/>/);
 		assert.doesNotMatch(bibliography, /w:hanging=/);
 		assert.ok(levels.some(level => level.includes('<w:ind w:left="992" w:hanging="283"/>')));
+	}));
+
+	test("exports grouped source references in ascending numeric order", async () => withTempDir(async dir =>
+	{
+		const keys = ["playtest", "source2", "source3", "source4", "anketolog", "source6", "source7",
+			"source8", "source9", "source10", "source11", "yandexhelp", "ratings"];
+		const sentence = "Их возможности сопоставлены с проектируемым приложением «Опросы» в таблице";
+		const input = await writeMarkdown(dir, [
+			keys.slice(0, 11).map(key => `[[${key}]]`).join(" "),
+			`${sentence} [t#] [[yandexhelp], [anketolog], [playtest], [ratings]].`,
+			"См. также [[source11], [source2]] и **[[ratings], [yandexhelp]]**.",
+			"Отдельно [yandexhelp], [playtest].",
+			"Таблица [comparison] – Сравнение\n\n| Платформа |\n| --- |\n| Опросы |",
+			"# СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ",
+			...[...keys].reverse().map(key => `[${key}] Источник ${key}.`),
+		].join("\n\n"));
+		const warnings: string[] = [];
+		const result = await render({ file: input, assets: path.resolve("assets"), disableMacros: true,
+			logwarn: warning => warnings.push(warning), loginfo: () => {} });
+		const document = xml(openDocx(result.fout), "word/document.xml");
+		const content = document.replace(/<[^>]+>/g, "").replaceAll("\u00a0", " ");
+		assert.ok(content.includes(`${sentence} 1 [1, 5, 12, 13].`));
+		assert.ok(content.includes("См. также [2, 11] и [12, 13]."));
+		assert.ok(content.includes("Отдельно 12, 1."));
+		assert.deepEqual(content.match(/Источник (\w+)\./g), keys.map(key => `Источник ${key}.`));
+		assert.deepEqual(warnings, []);
 	}));
 
 	test("exports section numbers from second-level headings and keeps reference prefixes through appendices", async () => withTempDir(async dir =>

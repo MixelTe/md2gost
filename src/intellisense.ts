@@ -945,7 +945,7 @@ const Rules: Record<string, RuleBlock | Rule> = {
 				keyword: "icon size",
 				type: "int",
 				short: "Размер иконки Admonition",
-				doc: "Установить размер иконки в заголовке блока.\n\n- Синтаксис: `!!rule admonition <all|note|info|tip|warning|danger> icon size <int>`\n- Пример: `!!rule admonition info icon size 14`\n- Значение задаётся в пунктах.",
+				doc: "Установить размер иконки в заголовке блока.\n\n- Синтаксис: `!!rule admonition <all|note|info|tip|warning|danger> icon size <int>`\n- Пример: `!!rule admonition info icon size 14`\n- Значение задаётся в пикселях.",
 				default: "16",
 			},
 			admonition_icon: {
@@ -1247,7 +1247,7 @@ const Rules: Record<string, RuleBlock | Rule> = {
 		keyword: "list unordered style",
 		type: "string",
 		short: "Стиль ненумерованного списка",
-		doc: "Установить стиль маркеров списка\n\n- Синтаксис: `!!rule list unordered style <dash|bullet|keep>`\n- `keep` – сохранять символ, использованный в исходном файле\n- Пример: `!!rule list unordered style keep`\n- По умолчанию: `bullet`",
+		doc: "Установить стиль маркеров списка\n\n- Синтаксис: `!!rule list unordered style <dash|bullet|keep>`\n- `keep` – сохранять символ, использованный в исходном файле\n- Пример: `!!rule list unordered style keep`\n- По умолчанию: `dash`",
 		default: "keep",
 		options: ["dash", "bullet", "keep"],
 	},
@@ -1461,6 +1461,7 @@ Git    | Система контроля версий, позволяющая о
 	doc: `### Раздел документа: Список использованных источников
 Ключевое слово для вставки списка источников в документ.\n
 Вместо номера источника указывается его id по которому далее можно ссылаться (см. автонимерация). При рендере источники сортируются в порядке первого упоминания в тексте документа.\n
+Номера в группе ссылок \`[[id1], [id2]]\` выводятся по возрастанию.\n
 #### Требуемый формат раздела:
 \`\`\`md
 # СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ

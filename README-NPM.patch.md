@@ -238,6 +238,8 @@ For a regular chat without skill support, download [the chat instructions](https
 
 The file contains the report-writing rules and essential syntax; reading the README separately is unnecessary. For specific formatting requirements, also attach the [style reference](https://github.com/MixelTe/md2gost/blob/master/skills/md2gost-report/references/styles.md). If rendering tools are unavailable in the chat, save the resulting `.g.md` and export it locally with the extension or CLI.
 
+After spending a long time working on the report, you might find this prompt helpful: “Reread the rules for the md2gost skill and double-check the text of your work, taking my comments into account.”
+
 ## 📖 Документация
 	## 📖 Documentation
 	[diff]

@@ -13,6 +13,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 ### Security
 
+## [1.8.2] - 2026-12-07
+### Changed
+- update the report-writing skill and chat guide with guidance on preserving the author's style and rereading the instructions before the final editorial pass
+- expand the skill reference with heading attribute examples, page and element counters, supported HTML entities, and a complete list of `!!rule` settings
+### Fixed
+- sort numbers within grouped source references in ascending order
+- limit whitespace in syntax highlighting of references, counters, and directives to ordinary spaces
+- correct the documented default marker for unordered lists and the unit for Admonition icon size
+
 ## [1.8.1] - 2026-12-01
 ### Added
 - separate `!!rule typography nbsp dashes` and `!!rule typography nbsp hyphens` controls for non-breaking spaces before dashes and non-breaking hyphens inside words and identifiers
