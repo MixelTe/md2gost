@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 ### Security
 
+## [1.9.0] - 2026-12-09
+### Added
+- `!!rule pages offset` to adjust the `[!pages]` counter in body text and headers or footers when external DOCX or PDF inserts change the final page count, with editor completion and PDF export through Word and LibreOffice
+
 ## [1.8.2] - 2026-12-07
 ### Changed
 - update the report-writing skill and chat guide with guidance on preserving the author's style and rereading the instructions before the final editorial pass

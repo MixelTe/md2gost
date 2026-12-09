@@ -468,6 +468,27 @@ $$`);
 		assert.ok(footerNames.map(name => xml(zip, name)).some(content => !content.includes("Change") && !content.includes("PAGE")));
 	}));
 
+	test("applies signed page count offsets in the body and footer", async () => withTempDir(async dir =>
+	{
+		for (const [value, expected] of [["", ""], ["+2", " + 2"], ["-1", " - 1"], ["0", ""], ["1.5", ""]])
+		{
+			const warnings: string[] = [];
+			const rule = value ? `!!rule pages offset ${value}\n` : "";
+			const input = await writeMarkdown(dir, rule + "!!footer\n[!page] / [!pages]\n!!endfooter\n\nPages: [!pages]");
+			const doc = await parseMD(input, undefined, {}, false, null, warning => warnings.push(warning));
+			assert.equal(warnings.length, value == "1.5" ? 1 : 0);
+			const output = path.join(dir, "page-count.docx");
+			await serializeDocx(runifyDoc(doc), output, dir, assets, dir);
+			const zip = openDocx(output);
+			const footer = Object.keys(zip.files).find(name => /^word\/footer\d+\.xml$/.test(name))!;
+			for (const [part, base] of [["word/document.xml", ["NUMPAGES"]], [footer, ["PAGE", "NUMPAGES"]]] as const)
+			{
+				const fields = Array.from(xml(zip, part).matchAll(/<w:instrText\b[^>]*>(.*?)<\/w:instrText>/g), m => m[1]!.trim());
+				assert.deepEqual(fields, expected ? [...base.slice(0, -1), "=", "NUMPAGES", expected.trim()] : base);
+			}
+		}
+	}));
+
 	test("serializes admonitions as styled callout paragraphs", async () => withTempDir(async dir =>
 	{
 		const doc = fixedDoc();

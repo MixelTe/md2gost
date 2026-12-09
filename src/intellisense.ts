@@ -3,7 +3,7 @@ import { CodeLens, CompletionItem, CompletionItemKind, Diagnostic, DiagnosticSev
 import type { NbspGroup } from "./doc";
 import { isEscaped } from "./inline";
 import { AMP_CODES } from "./parser";
-import { choice, repeat } from "./utils";
+import { choice, isSignedInteger, repeat } from "./utils";
 
 const entityCompletions = {
 	...AMP_CODES,
@@ -880,6 +880,14 @@ const Rules: Record<string, RuleBlock | Rule> = {
 		type: "bool",
 		short: "Нумерация объектов по разделам",
 		doc: "Нумерация объектов в формате 1.1. Номер раздела берётся из начала заголовка любого уровня: `# 1 …`, `## 1. …`. Подразделы `1.1` и `1.1.` не сбрасывают счётчики. Без явных номеров разделов учитываются заголовки первого уровня.",
+	},
+	pages_offset: {
+		keyword: "pages offset",
+		type: "int",
+		short: "Поправка счётчика страниц",
+		doc: "Прибавить целое число к значению `[!pages]`. Можно указать отрицательную поправку.\n\n- Синтаксис: `!!rule pages offset <int>`\n- Пример: `!!rule pages offset +2`\n- По умолчанию: `0`",
+		default: "0",
+		checker: v => isSignedInteger(v) ? null : "целое число",
 	},
 	admonition: {
 		keyword: "admonition",

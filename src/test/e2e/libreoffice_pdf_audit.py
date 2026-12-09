@@ -49,6 +49,9 @@ def audit(file: Path) -> dict:
         assert positions == sorted(positions), f"{file}: inserted content reordered"
         assert "{{name}}" not in text and "Подстановка" in text, f"{file}: DOCX field substitution failed"
         assert "!!(" not in text, f"{file}: include placeholders leaked into PDF"
+        for marker in ("TOTAL_BODY", "TOTAL_FOOTER"):
+            counts = re.findall(rf"\b{marker} (\d+)\b", text)
+            assert counts and all(int(count) == len(pages) for count in counts), f"{file}: {marker} does not count inserted pages: {counts}"
     if file.parent.name == "features":
         for marker in ["FEATURE_START", "FEATURE_NOTE", "LANDSCAPE", "FEATURE_END"]:
             assert marker in text, f"{file}: missing {marker}"

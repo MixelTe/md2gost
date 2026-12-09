@@ -1,6 +1,6 @@
 import type { OfficeEngineType } from "./office";
 import * as vscode from "vscode";
-import type MarkdownIt from "markdown-it";
+import MarkdownIt from "markdown-it";
 import { render } from "./main";
 import { openFile, trimStart } from "./utils";
 import fs from "fs";
@@ -316,38 +316,17 @@ function showChangelogOnUpdate(context: vscode.ExtensionContext)
 	);
 	function extractSection(fullText: string, sectionTitle: string): string
 	{
-		const lines = fullText.split("\n");
-		let startLine = -1;
-		let endLine = -1;
-		const re = /^(#+)\s+(.*)$/;
-		const level = re.exec(sectionTitle)?.[1].length ?? 1;
-		let codeBlock = "";
-
-		for (let i = 0; i < lines.length; i++)
-		{
-			const codeBlockM = /^(`+)/.exec(lines[i]);
-			if (codeBlockM)
-			{
-				if (!codeBlock) codeBlock = codeBlockM[1];
-				else if (codeBlock == codeBlockM[1]) codeBlock = "";
-			}
-			if (codeBlock) continue;
-			if (lines[i].trimEnd() == sectionTitle)
-			{
-				startLine = i;
-				continue;
-			}
-			if (startLine < 0) continue;
-			const m = re.exec(lines[i].trimEnd());
-			if (m && m[1].length <= level)
-			{
-				endLine = i;
-				break;
-			}
-		}
-
-		const result = lines.slice(startLine, endLine < 0 ? undefined : endLine).join("\n");
-		return result || "Раздел не найден";
+		const lines = fullText.split(/\r\n?|\n/);
+		const headings = new MarkdownIt().parse(fullText, {}).flatMap(token =>
+			token.type == "heading_open" && token.level == 0 && token.map
+				? [{ line: token.map[0], level: Number(token.tag[1]) }]
+				: [],
+		);
+		const index = headings.findIndex(({ line }) => lines[line].trimEnd() == sectionTitle);
+		if (index < 0) return "Раздел не найден";
+		const heading = headings[index];
+		const next = headings.slice(index + 1).find(({ level }) => level <= heading.level);
+		return lines.slice(heading.line, next?.line).join("\n");
 	}
 }
 

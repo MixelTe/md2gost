@@ -55,6 +55,7 @@
 | Ленивая нумерация подписей | `off` | `!!rule numbering lazy [on\|off]` |
 | Нумерация объектов по разделам | `off` | `!!rule numbering sections [on\|off]` |
 | Автоматический префикс «Рисунок», «Таблица» или «Листинг» | `on` | `!!rule numbering autoprefix [on\|off]` |
+| Поправка к счётчику страниц `[!pages]` | `0` | `!!rule pages offset <целое>` |
 
 ## Списки
 

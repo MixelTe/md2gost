@@ -32,6 +32,16 @@ except ImportError:
 
 LISTING_CAPTIONS = {"Listing_Caption", "Listing_Cont"}
 TABLE_CAPTIONS = {"Table_Caption", "Table_Cont"}
+PAGE_COUNT_FORMULA = re.compile(
+    r'<w:instrText xml:space="preserve"> = </w:instrText>'
+    r'<w:fldChar w:fldCharType="begin"/>'
+    r'<w:instrText xml:space="preserve"> NUMPAGES </w:instrText>'
+    r'<w:fldChar w:fldCharType="separate"/><w:fldChar w:fldCharType="end"/>'
+    r'<w:instrText xml:space="preserve"> ([+-]) (\d+)</w:instrText>'
+    r'<w:fldChar w:fldCharType="separate"/>'
+)
+PAGE_COUNT_VARIABLE = "md2gostPagesOffset"
+PAGE_COUNT_MASTER = re.compile(rf"com\.sun\.star\.text\.fieldmaster\.User\.{PAGE_COUNT_VARIABLE}(Plus|Minus)(\d+)")
 
 
 def properties(**values) -> tuple:
@@ -46,22 +56,36 @@ def elements(text) -> list:
     return result
 
 
-def compatible_toc_input(file: Path, workdir: Path) -> Path:
+def compatible_input(file: Path, workdir: Path) -> Path:
+    # Writer drops the nested NUMPAGES operand in the generated formula.
+    # Import it as a user field whose value we update after pagination.
+    def page_count_field(match):
+        sign = "Plus" if match[1] == "+" else "Minus"
+        return (f'<w:instrText xml:space="preserve"> DOCVARIABLE {PAGE_COUNT_VARIABLE}{sign}{match[2]} </w:instrText>'
+                '<w:fldChar w:fldCharType="separate"/><w:t>0</w:t>')
+
     # LibreOffice 7.4 treats docx's alias-only SDT as a text control and drops its
-    # TOC field. Unwrap only TOC controls in the private copy; keep the field and
-    # every other DOCX part, including namespaces and relationships, unchanged.
+    # TOC field. Unwrap the TOC control in the private copy.
     with zipfile.ZipFile(file) as source:
-        xml = source.read("word/document.xml").decode("utf-8")
-        pattern = r"<w:sdt\b[^>]*>\s*<w:sdtPr\b[^>]*>.*?</w:sdtPr>\s*<w:sdtContent\b[^>]*>(.*?)</w:sdtContent>\s*</w:sdt>"
-        normalized = re.sub(pattern, lambda match: match.group(1) if re.search(r"<w:instrText\b[^>]*>\s*TOC\b", match.group(1)) else match.group(), xml, flags=re.DOTALL)
-        if normalized == xml:
+        replacements = {}
+        for part in source.namelist():
+            if not re.fullmatch(r"word/(?:document|header\d+|footer\d+)\.xml", part):
+                continue
+            xml = source.read(part).decode("utf-8")
+            normalized = PAGE_COUNT_FORMULA.sub(page_count_field, xml)
+            if part == "word/document.xml":
+                pattern = r"<w:sdt\b[^>]*>\s*<w:sdtPr\b[^>]*>.*?</w:sdtPr>\s*<w:sdtContent\b[^>]*>(.*?)</w:sdtContent>\s*</w:sdt>"
+                normalized = re.sub(pattern, lambda match: match.group(1) if re.search(r"<w:instrText\b[^>]*>\s*TOC\b", match.group(1)) else match.group(), normalized, flags=re.DOTALL)
+            if normalized != xml:
+                replacements[part] = normalized.encode("utf-8")
+        if not replacements:
             return file
         directory = workdir / "compatible"
         directory.mkdir(exist_ok=True)
         output = directory / file.name
         with zipfile.ZipFile(output, "w") as target:
             for info in source.infolist():
-                target.writestr(info, normalized.encode("utf-8") if info.filename == "word/document.xml" else source.read(info.filename))
+                target.writestr(info, replacements[info.filename] if info.filename in replacements else source.read(info.filename))
         return output
 
 
@@ -100,8 +124,8 @@ class LibreOfficeBridge:
                 time.sleep(0.2)
         raise RuntimeError("Could not connect to LibreOffice UNO within 60 seconds")
 
-    def load(self, file: Path, normalize_toc: bool = False):
-        source = compatible_toc_input(file, self.workdir) if normalize_toc else file
+    def load(self, file: Path, normalize_fields: bool = False):
+        source = compatible_input(file, self.workdir) if normalize_fields else file
         document = self.desktop.loadComponentFromURL(source.resolve().as_uri(), "_blank", 0, properties(
             Hidden=True, ReadOnly=False, MacroExecutionMode=NEVER_EXECUTE, UpdateDocMode=NO_UPDATE,
         ))
@@ -157,10 +181,31 @@ def continuation_style(document, name: str, fallback: str) -> str:
     return name if styles.hasByName(name) else fallback
 
 
+def update_page_count_fields(document) -> bool:
+    fields = document.getTextFieldMasters()
+    offsets = [match for name in fields.getElementNames() if (match := PAGE_COUNT_MASTER.fullmatch(name))]
+    if not offsets:
+        return False
+    page_count = document.getCurrentController().PageCount
+    changed = False
+    for offset in offsets:
+        master = fields.getByName(offset[0])
+        delta = int(offset[2])
+        value = str(page_count + (delta if offset[1] == "Plus" else -delta))
+        if master.Content != value:
+            master.Content = value
+            changed = True
+    if changed:
+        document.getTextFields().refresh()
+        document.reformat()
+    return changed
+
+
 def update_fields(document):
     document.getTextFields().refresh()
     document.refresh()
     document.reformat()
+    update_page_count_fields(document)
     indexes = document.getDocumentIndexes()
     for index in range(indexes.getCount()):
         toc = indexes.getByIndex(index)
@@ -432,7 +477,7 @@ def main():
         except Exception:
             traceback.print_exc()
             return 3  # Office startup failure; document processing errors use 1.
-        document = bridge.load(args.input, normalize_toc=True)
+        document = bridge.load(args.input, normalize_fields=True)
         print("[*1] Updating fields and continuations", flush=True)
         update_fields(document)
         for round_trip in range(5):
@@ -445,11 +490,12 @@ def main():
                 raise RuntimeError("Document pagination did not stabilize after 10 continuation passes")
             document.storeAsURL(args.output.resolve().as_uri(), properties(FilterName="Office Open XML Text", Overwrite=True))
             document.close(True)
-            document = bridge.load(args.output, normalize_toc=True)
+            document = bridge.load(args.output, normalize_fields=True)
             document.reformat()
             # DOCX import can normalize table geometry. Export PDF from the same
             # layout that readers see when opening the saved DOCX.
-            if auto_continuation(document, bridge) == 0:
+            count_changed = update_page_count_fields(document)
+            if auto_continuation(document, bridge) == 0 and not count_changed:
                 break
         else:
             raise RuntimeError("DOCX pagination did not stabilize after 5 save/open cycles")

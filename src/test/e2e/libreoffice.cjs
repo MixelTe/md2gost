@@ -114,7 +114,8 @@ async function main()
 		await fs.writeFile(path.join(dir, "template.g.md"), "# INSERT_DOCX\n\nFIELD_VALUE: {{name}}\n\n---\n\nINSERT_DOCX_SECOND\n");
 		await api({ input: path.join(dir, "template.g.md"), output: path.join(dir, "template.docx"), disableMacros: true });
 		const fields = JSON.stringify({ name: "Подстановка & \"текст\"" });
-		results.push(await runCase("includes", "# СОДЕРЖАНИЕ\n\n# [one] BEFORE_INSERT\n\nBEFORE_TEXT\n\n!!(insert.pdf){}\n\n" +
+		results.push(await runCase("includes", "!!rule pages offset +2\n!!footer\nTOTAL_FOOTER [!pages]\n!!endfooter\n\n" +
+			"# СОДЕРЖАНИЕ\n\n# [one] BEFORE_INSERT\n\nBEFORE_TEXT\n\nTOTAL_BODY [!pages]\n\n!!(insert.pdf){}\n\n" +
 			`!!(template.docx)${fields}\n\n!!section landscape\n\n# [two] AFTER_INSERT\n\nAFTER_TEXT [one].\n\n---\n\nFINAL_TEXT\n`, { links: true }));
 	}
 	await fs.writeFile(path.join(output, selected ? `summary-${selected}.json` : "summary.json"), JSON.stringify(results, null, 2));

@@ -6,6 +6,12 @@ import { UserInputError } from "./errors";
 
 export type JSONValue = string | number | boolean | null | { [x: string]: JSONValue } | Array<JSONValue>;
 export type JSONDict = Record<string, JSONValue>;
+
+export function isSignedInteger(value: string)
+{
+	return /^[+-]?\d+$/.test(value) && Number.isSafeInteger(Number(value));
+}
+
 export function lt<T, R>(v: T | null | undefined, fn: (v: T) => R)
 {
 	if (v !== null && v !== undefined) return fn(v);

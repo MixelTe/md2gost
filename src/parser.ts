@@ -4,7 +4,7 @@ import { Doc, NBSP_GROUPS, defaultNbspGroups, tableRow, type AdmonitionType, typ
 import { findClosingBackticks, isEscaped, protectLinkAddresses } from "./inline";
 import { createBraceScanner, preprocess, type TemplateExecOptions } from "./preprocessor";
 import { parseHeadingText } from "./sections";
-import { hslToHex, toCapitalCase, trimEnd, trimStart, type JSONDict, type JSONValue } from "./utils";
+import { hslToHex, isSignedInteger, toCapitalCase, trimEnd, trimStart, type JSONDict, type JSONValue } from "./utils";
 
 export async function parseMD(file: string, variables?: JSONDict, templateOptions: TemplateExecOptions = {}, checkFilesIsInsidePath: string | false = false, signal?: AbortSignal | null, logwarn: (msg: string) => void = console.warn)
 {
@@ -284,6 +284,7 @@ export async function parseMD(file: string, variables?: JSONDict, templateOption
 			"numbering lazy": v => doc.numberingLazy = tryParseBool(v, true),
 			"numbering sections": v => doc.numberingSections = tryParseBool(v, true),
 			"numbering autoprefix": v => doc.numberingAutoprefix = tryParseBool(v, true),
+			"pages offset": v => doc.totalPagesOffset = tryParseSignedInt(v),
 			"backtick_mono": v => doc.backtickMono = choices(v, "italic", "off", "on", "outline"),
 			"hyphenation": v => doc.hyphenation = true,
 			"table title style": v => doc.table.title.style = choices(v, "normal", "bold", "italic"),
@@ -423,6 +424,11 @@ export async function parseMD(file: string, variables?: JSONDict, templateOption
 			const num = parseInt(v);
 			if (!isFinite(num)) throw new RuleError("Only integers are allowed");
 			return num;
+		}
+		function tryParseSignedInt(v: string)
+		{
+			if (!isSignedInteger(v)) throw new RuleError("Only integers are allowed");
+			return Number(v);
 		}
 		function tryParseFloat(v: string)
 		{
