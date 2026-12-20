@@ -491,7 +491,6 @@
 	const cbx_autosave = document.getElementById("cbx_autosave");
 	cbx_autosave.checked = settings.autosave;
 	let disabled = false;
-	let isDirty = false;
 	let columnCount = data.rows[0].length;
 	let autosave_timeout = null;
 
@@ -526,11 +525,8 @@
 			if (targetElement)
 				targetElement.focus();
 		}
-		else if (message.command == "set_data")
-		{
-			if (settings.autosave)
-				setData(message.data);
-		}
+		else if (message.command == "set_data" && settings.autosave)
+			setData(message.data);
 	});
 	window.addEventListener("keydown", e =>
 	{
@@ -563,7 +559,7 @@
 			key: "autosave",
 			value: cbx_autosave.checked,
 		});
-		if (isDirty) save(true);
+		save(true);
 	});
 
 	function createTable()
@@ -573,11 +569,14 @@
 		{
 			const row = data.rows[i];
 			for (let j = 0; j < row.length; j++)
-				table.append(createCell(i, j, row[j], align[j]));
+			{
+				const cell = createCell(i, j, row[j], align[j]);
+				if (i == 0 && data.columnWidths) cell.dataset.width = data.columnWidths[j];
+				table.append(cell);
+			}
 		}
 		if (columnCount == 1)
 			table.children[0].querySelector(".button_danger").style.display = "none";
-		updateGridTemplateColumns();
 	}
 	function createCell(row, col, value, align = null)
 	{
@@ -607,7 +606,7 @@
 		});
 		ta.addEventListener("keydown", e =>
 		{
-			const ctrl = event.ctrlKey || event.metaKey;
+			const ctrl = e.ctrlKey || e.metaKey;
 			const row = parseInt(el.dataset.row);
 			const col = parseInt(el.dataset.col);
 			if (!e.altKey && !e.shiftKey && !ctrl && e.key == "Tab")
@@ -759,6 +758,7 @@
 	}
 	function resizeTable()
 	{
+		updateGridTemplateColumns();
 		Array.from(table.children).forEach(el =>
 		{
 			const ta = el.firstChild;
@@ -771,7 +771,6 @@
 			ta.style.minHeight = `${ta.scrollHeight}px`;
 			ta.style.height = "auto";
 		});
-		updateGridTemplateColumns();
 	}
 
 	function setColumnAlign(col, align, save = true)
@@ -799,14 +798,14 @@
 			prevEl.after(createCell(i, colIndex + 1, ""));
 		}
 		columnCount++;
-		updateGridTemplateColumns();
+		if (save) resizeTable();
 		Array.from(table.children).forEach((el, i) =>
 		{
 			el.dataset.col = i % columnCount;
 		});
 		if (columnCount == 2)
 			table.children[0].querySelector(".button_danger").style.display = "";
-		if (save) onChanged();
+		if (save) onChanged("columns");
 	}
 
 	function addRow(rowIndex, save = true)
@@ -840,14 +839,14 @@
 			}
 		});
 		columnCount--;
-		updateGridTemplateColumns();
+		if (save) resizeTable();
 		Array.from(table.children).forEach((el, i) =>
 		{
 			el.dataset.col = i % columnCount;
 		});
 		if (columnCount == 1)
 			table.children[0].querySelector(".button_danger").style.display = "none";
-		if (save) onChanged();
+		if (save) onChanged("columns");
 	}
 
 	function deleteRow(rowIndex, save = true)
@@ -875,7 +874,11 @@
 			const el2 = table.children[i * columnCount + j2];
 			[el1.firstChild.value, el2.firstChild.value] = [el2.firstChild.value, el1.firstChild.value];
 		}
-		onChanged();
+		const left = table.children[j1];
+		const right = table.children[j2];
+		[left.dataset.width, right.dataset.width] = [right.dataset.width, left.dataset.width];
+		resizeTable();
+		onChanged(left.dataset.width != right.dataset.width ? "columns" : "content");
 	}
 
 	function swapRows(i, di)
@@ -924,7 +927,7 @@
 				table.append(createCell(i, j, row[j]));
 		}
 		resizeTable();
-		onChanged();
+		onChanged("columns");
 	}
 
 	/* exported sortByCol */
@@ -952,26 +955,26 @@
 		resizeTable();
 	}
 
-	var sizers_moving = null;
-	var sizers_startX = null;
+	let sizers_moving = null;
+	let sizers_startX = 0;
+	function headerCells()
+	{
+		return Array.from({ length: columnCount }, (_, i) => table.children[i]);
+	}
 	function updateGridTemplateColumns()
 	{
 		const DX = -3.5;
-		Array.from(sizers.children).map(s => s.remove());
-		const cells = Array.from(table.children).slice(0, columnCount);
-		const _sizes = cells.map(el => el.dataset.width && parseFloat(el.dataset.width)).filter(v => !!v);
-		const mean = Math.round(_sizes.reduce((pv, v) => pv + v, 0) / _sizes.length);
-		const def = isFinite(mean) ? mean : 1;
-		const sizes = cells.map(el => parseFloat(el.dataset.width || def));
-		while (sizes.length < columnCount) sizes.push(def);
+		sizers.replaceChildren();
+		const cells = headerCells();
+		const widths = cells.map(cell => Number(cell.dataset.width)).filter(width => width > 0);
+		const mean = Math.round(widths.reduce((sum, width) => sum + width, 0) / widths.length) || 1;
+		const sizes = cells.map(cell => cell.dataset.width ||= mean);
 		table.style.gridTemplateColumns = sizes.map(s => `${s}fr`).join(" ");
-		// const full = sizes.reduce((pv, v) => pv + v, 0);
 		const offset = cells[0]?.getBoundingClientRect().left;
 		for (let i = 0; i < columnCount - 1; i++)
 		{
 			const cell = cells[i];
 			if (!cell) break;
-			cell.dataset.width = sizes[i];
 			const el = document.createElement("div");
 			sizers.append(el);
 			el.classList.add("sizer");
@@ -981,88 +984,52 @@
 	}
 	sizers.addEventListener("mousedown", e =>
 	{
+		if (disabled || !e.target.classList.contains("sizer")) return;
 		sizers_moving = e.target;
 		sizers_moving.classList.add("sizer_active");
-		sizers_startX = sizers_moving.getBoundingClientRect().left;
+		sizers_startX = e.clientX;
 	});
 	window.addEventListener("mousemove", e =>
 	{
-		const DX = -3.5;
 		if (!sizers_moving) return;
-		sizers_moving.style.left = `${e.pageX - sizers.getBoundingClientRect().left + DX}px`;
+		sizers_moving.style.transform = "translateX(" + (e.clientX - sizers_startX) + "px)";
 	});
 	window.addEventListener("mouseup", e =>
 	{
-		const DX = -3.5;
 		if (!sizers_moving) return;
-		sizers_moving.style.left = `${e.pageX - sizers.getBoundingClientRect().left + DX}px`;
+		sizers_moving.style.transform = "";
 		sizers_moving.classList.remove("sizer_active");
-		const x = sizers_moving.getBoundingClientRect().left;
-		const dx = x - sizers_startX;
-
-		// const i = parseInt(sizers_moving.dataset.i) + (dx < 0 ? 1 : 0);
-		// sizers_moving = null;
-		// const cells = Array.from(table.children).slice(0, columnCount);
-		// // const sizes = cells.map(el => parseFloat(el.dataset.width || "1"));
-		// const widths = cells.map(el => el.getBoundingClientRect().width);
-		// if (cells.length <= i) return;
-		// const newWidth = widths[i] + Math.abs(dx);
-		// const fullWidth = widths.reduce((pv, v) => pv + v, 0);
-		// const fullWidth_others_old = fullWidth - widths[i];
-		// const fullWidth_others_new = fullWidth - newWidth;
-		// const sizes = widths.map(w => Math.round(w / fullWidth_others_old * fullWidth_others_new));
-		// sizes[i] = Math.round(newWidth);
-		// const fullWidthNew = widths.reduce((pv, v) => pv + v, 0);
-		// sizes[i] -= fullWidthNew - fullWidth;
-		// const frs = sizes.map(s => Math.round(s / fullWidth * 100));
-		// table.style.gridTemplateColumns = frs.map(s => `${s}fr`).join(" ");
-
+		const dx = e.clientX - sizers_startX;
 		const i = parseInt(sizers_moving.dataset.i);
 		sizers_moving = null;
-		const cells = Array.from(table.children).slice(0, columnCount);
+		const cells = headerCells();
 		const widths = cells.map(el => el.getBoundingClientRect().width);
-		if (cells.length <= i + 1) return;
+		if (disabled || cells.length <= i + 1) return;
 		const MIN_WIDTH = 70;
-		let ndx = dx;
-		if (dx > 0)
-		{
-			const maxDx = Math.max(0, widths[i + 1] - MIN_WIDTH);
-			ndx = Math.min(dx, maxDx);
-		}
-		else
-		{
-			const maxDx = Math.max(0, widths[i] - MIN_WIDTH);
-			ndx = Math.max(dx, -maxDx);
-		}
-		console.log(ndx);
+		const ndx = dx > 0 ? Math.min(dx, Math.max(0, widths[i + 1] - MIN_WIDTH))
+			: Math.max(dx, Math.min(0, MIN_WIDTH - widths[i]));
+		if (!ndx) return;
 		widths[i] += ndx;
 		widths[i + 1] -= ndx;
 		const fullWidth = widths.reduce((pv, v) => pv + v, 0);
 		const frs = widths.map(s => Math.round(s / fullWidth * 100));
 		table.style.gridTemplateColumns = frs.map(s => `${s}fr`).join(" ");
 
-		const offset = cells[0]?.getBoundingClientRect().left;
-		const nWidths = [];
-		Array.from(sizers.children).forEach((el, i) =>
-		{
-			const cell = cells[i];
-			if (!cell) return;
-			const bcr = cell.getBoundingClientRect();
-			nWidths.push(bcr.width);
-			el.style.left = `${bcr.right - offset + DX}px`;
-		});
-		nWidths.push(table.children[columnCount - 1].getBoundingClientRect().width);
+		// Keep the proportions after the browser has applied the minimum cell widths.
+		const nWidths = cells.map(cell => cell.getBoundingClientRect().width);
 		const nfullWidth = nWidths.reduce((pv, v) => pv + v, 0);
-		const nfrs = nWidths.map(s => Math.round(s / nfullWidth * 100));
-		Array.from(table.children).slice(0, columnCount).forEach((el, i) =>
+		cells.forEach((el, i) =>
 		{
-			el.dataset.width = nfrs[i];
+			el.dataset.width = Math.max(1, Math.round(nWidths[i] / nfullWidth * 100));
 		});
 		resizeTable();
+		onChanged("resize");
 	});
 
 	function setData(data)
 	{
+		clearTimeout(autosave_timeout);
+		autosave_timeout = null;
 		let rowCount = Math.floor(table.children.length / columnCount);
 		if (rowCount != data.rows.length || columnCount != data.rows[0]?.length)
 		{
@@ -1084,7 +1051,11 @@
 		setRows(data.rows);
 		const align = data.align.map(v => ({ "l": "left", "c": "center", "r": "right" }[v]));
 		for (let j = 0; j < columnCount; j++)
-			setColumnAlign(j, align[j], false);
+		{
+			setColumnAlign(j, align[j] || "left", false);
+			if (data.columnWidths) table.children[j].dataset.width = data.columnWidths[j] ?? 1;
+		}
+		resizeTable();
 	}
 	function setRows(rows)
 	{
@@ -1107,46 +1078,35 @@
 		}
 	}
 
-	function onChanged()
+	function onChanged(kind = "content")
 	{
-		if (settings.autosave && !disabled)
-		{
-			if (autosave_timeout) return;
-			autosave_timeout = setTimeout(() =>
-			{
-				autosave_timeout = null;
-				save(true);
-			}, 250);
-		}
-		else if (!isDirty)
-		{
-			isDirty = true;
-			vscode.postMessage({ command: "setDirty" });
-		}
+		if (disabled) return;
+		vscode.postMessage({ command: "changed", kind, autosave: settings.autosave });
+		if (settings.autosave && !autosave_timeout)
+			autosave_timeout = setTimeout(() => save(true), 250);
 	}
 	function save(silent = false)
 	{
+		if (disabled) return;
+		clearTimeout(autosave_timeout);
+		autosave_timeout = null;
+		const header = headerCells();
 		const newData = {
-			align: [],
+			align: header.map(cell => cell.dataset.align[0]),
+			columnWidths: header.map(cell => Number(cell.dataset.width)),
 			rows: [],
-			width: [],
 		};
 		Array.from(table.children).forEach((el, i) =>
 		{
 			const rowI = Math.floor(i / columnCount);
-			if (rowI == 0) newData.align.push((el.dataset.align || "l")[0]);
-			if (rowI == 0) newData.width.push(parseInt(el.dataset.width || "1"));
 			if (newData.rows.length <= rowI) newData.rows.push([]);
-			const ta = el.firstChild;
-			newData.rows[rowI].push(ta.value);
+			newData.rows[rowI].push(el.firstChild.value);
 		});
-		console.log(newData);
 		vscode.postMessage({ command: "saveData", newData, silent });
-		isDirty = false;
 	}
 	function close_editor()
 	{
-		vscode.postMessage({ command: "close", newData: data });
+		vscode.postMessage({ command: "close" });
 	}
 	/* exported save_close */
 	function save_close()

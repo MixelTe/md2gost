@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import PizZip from "pizzip";
 import { xml2js, type Element } from "xml-js";
 import { UserInputError } from "./errors";
-import { stringifyTable } from "./markdownTable";
+import { escapeTableHeading, normalizeColumnWidths, stringifyTable } from "./markdownTable";
 import { protectLinkAddresses } from "./inline";
 import { isSpecialHeading, parseHeadingText } from "./sections";
 
@@ -50,7 +50,7 @@ export type DocxNode = DocxNodeProperties & (
 	| { type: "title", text: DocxRune[], level: number, noToc?: true }
 	| { type: "listItem", text: DocxRune[], level: number, ordered: boolean, number: number, label: string, format: string, simple: boolean, mark: "." | ")" }
 	| { type: "code", text: string, title?: DocxRune[], inferred: boolean, fonts: string[] }
-	| { type: "table", rows: DocxNode[][][], title?: DocxRune[], complex: boolean }
+	| { type: "table", rows: DocxNode[][][], title?: DocxRune[], complex: boolean, columnWidths?: number[] }
 	| { type: "image", image: string, width?: number, height?: number, title?: DocxRune[] }
 	| { type: "toc" | "pageBreak" }
 	| { type: "unsupported", kind: string, text: string }
@@ -543,6 +543,8 @@ export async function parseDocx(input: string, signal?: AbortSignal): Promise<Pa
 				const id = nextId++;
 				const complex = descendants(node, "gridSpan").length > 0 || descendants(node, "vMerge").length > 0 || descendants(node, "tbl").length > 0;
 				if (complex) warn(id, "table", "Merged cells or nested tables are flattened; review this table");
+				const fixed = attribute(child(child(node, "tblPr"), "tblLayout"), "type") == "fixed";
+				const grid = fixed ? elements(child(node, "tblGrid"), "gridCol").map(col => Number(attribute(col, "w"))) : [];
 				const rows = elements(node, "tr").map(row => elements(row, "tc").flatMap(cell =>
 				{
 					const cells = [readBlocks(cell)];
@@ -562,7 +564,15 @@ export async function parseDocx(input: string, signal?: AbortSignal): Promise<Pa
 					warn(id, "table", "Unsupported table structure requires manual conversion");
 					nodes.push({ id, type: "unsupported", kind: "table", text: visibleText(node) });
 				}
-				else nodes.push({ id, type: "table", rows, complex });
+				else
+				{
+					const columnWidths = grid.length && rows.every(row => row.length <= grid.length) && grid.every(width => width > 0 && Number.isFinite(width))
+						? normalizeColumnWidths(grid) : undefined;
+					if (columnWidths)
+						for (const row of rows)
+							while (row.length < columnWidths.length) row.push([]);
+					nodes.push({ id, type: "table", rows, complex, ...(columnWidths ? { columnWidths } : {}) });
+				}
 			}
 			else if (name == "sdt")
 			{
@@ -792,12 +802,13 @@ export function serializeMD(document: ParsedDocx, imagePaths: ReadonlyMap<string
 			{
 				const rows = node.rows.map(row => row.map(cell => cell.map(n =>
 					"text" in n && Array.isArray(n.text) ? inline(n.text) : escapeText(nodeText(n))).join("\n")));
+				rows[0] = rows[0]!.map(escapeTableHeading);
 				// Retain escaped literal angle brackets through the table formatter's HTML escaping.
 				const literals: string[] = [];
 				const protectedRows = rows.map(row => row.map(value => value.replace(/\\[<>]/g, value => `\uE212${literals.push(value) - 1}\uE213`)));
 				text = [node.complex ? comment(`Block ${node.id}; review flattened merged cells or nested tables`) : "",
 					node.title ? inline(node.title) : "<br>",
-					stringifyTable({ rows: protectedRows, align: [], bordered: true }, { compact: true })
+					stringifyTable({ rows: protectedRows, align: [], bordered: true, columnWidths: node.columnWidths }, { compact: true })
 						.replace(/\uE212(\d+)\uE213/g, (_, index: string) => literals[Number(index)]!)].filter(Boolean).join("\n").trimEnd();
 				const cellImages = (items: DocxNode[]): DocxNode[] => items.flatMap(n => n.type == "table" ? n.rows.flatMap(row => row.flatMap(cellImages)) : n.type == "image" ? [n] : []);
 				const images = node.rows.flatMap(row => row.flatMap(cellImages));

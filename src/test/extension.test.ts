@@ -77,13 +77,15 @@ suite("real VS Code extension host", () =>
 	});
 	test("provides completion and hover through registered providers", async () =>
 	{
-		const doc = await document("completion.g.md", "!!rule typography nbsp units off\n!!rule typography \n10&");
+		const doc = await document("completion.g.md", "!!rule typography nbsp units off\n!!rule typography \n10&\n# Заголовок {section,fmt=}");
 		const completions = await vscode.commands.executeCommand<vscode.CompletionList>("vscode.executeCompletionItemProvider", doc.uri, new vscode.Position(1, 18));
 		assert.ok(completions.items.some(item => JSON.stringify(item.label).toLowerCase().includes("nbsp")));
 		const entities = await vscode.commands.executeCommand<vscode.CompletionList>("vscode.executeCompletionItemProvider", doc.uri, new vscode.Position(2, 3), "&");
 		assert.ok(entities.items.some(item => item.insertText == "&nbsp;"));
 		const hovers = await vscode.commands.executeCommand<vscode.Hover[]>("vscode.executeHoverProvider", doc.uri, new vscode.Position(0, 24));
 		assert.ok(hovers.length > 0);
+		const attribute = await vscode.commands.executeCommand<vscode.CompletionList>("vscode.executeCompletionItemProvider", doc.uri, new vscode.Position(3, doc.lineAt(3).text.indexOf("}")), "=");
+		assert.ok(attribute.items.some(item => item.insertText == "toc"));
 	});
 	test("renders the actual extension Markdown preview hook", () =>
 	{

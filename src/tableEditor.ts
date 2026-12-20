@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import * as vscode from "vscode";
-import { parseTable, stringifyTable as formatMarkdownTable, type MarkdownTable } from "./markdownTable";
+import { getColumnWidths, parseTable, parseTableHeading, stringifyTable as formatMarkdownTable, type MarkdownTable } from "./markdownTable";
 export { parseTable } from "./markdownTable";
 import { RangeTracker } from "./rangeTracker";
 import { TextEditorDecorationBlock } from "./textEditorDecorationBlock";
@@ -38,19 +38,40 @@ export function onEditTableCommand(context: vscode.ExtensionContext)
 			vscode.window.showErrorMessage(`Document not found: ${uri}`);
 			return;
 		}
-		OpenedEditors[uriStr] = { panel, isDirty: false };
-		const data = parseTable(document.getText(range));
+		const editor = { panel, isDirty: false };
+		OpenedEditors[uriStr] = editor;
+		const changes = new Set<"content" | "columns" | "resize">();
+		const gmd = uri.fsPath.endsWith(".g.md");
+		let bordered = false;
+		let savedWidths: MarkdownTable["columnWidths"];
+		let hasWidths = false;
+		function maySaveColumnWidths()
+		{
+			if (!gmd) return false;
+			const mode = vscode.workspace.getConfiguration("md2gost", uri).get<string>("tables.editor.saveColumnWidths", "on");
+			return mode == "on" || mode == "existing" && hasWidths;
+		}
+		function editorData(text: string)
+		{
+			const table = parseTable(text, gmd);
+			bordered = table.bordered;
+			savedWidths = table.columnWidths;
+			// Reset the grid when the last width is removed, otherwise keep local sizes.
+			const columnWidths = getColumnWidths(savedWidths) ?? (hasWidths ? [] : undefined);
+			hasWidths = !!savedWidths;
+			return { align: table.align, rows: table.rows, columnWidths };
+		}
 
 		const rootUri = panel.webview.asWebviewUri(context.extensionUri);
 		const filePath = context.asAbsolutePath(path.join("assets", "tableEditor.html"));
 		const html = fs.readFileSync(filePath, "utf8");
 		panel.webview.html = html
 			.replaceAll("{{root}}", rootUri.toString())
-			.replaceAll("{{data}}", serializeWebviewData(data))
 			.replaceAll("{{settings}}", serializeWebviewData({
 				wide: context.globalState.get("tableEditor_wide", false),
 				autosave: context.globalState.get("tableEditor_autosave", true),
-			}));
+			}))
+			.replaceAll("{{data}}", () => serializeWebviewData(editorData(document.getText(range))));
 
 		const trackedRangeDecoration = new TextEditorDecorationBlock({
 			backgroundColor: "rgba(255, 165, 0, 0.1)",
@@ -71,7 +92,7 @@ export function onEditTableCommand(context: vscode.ExtensionContext)
 		const tracker = new RangeTracker(document, range, trackedRangeDecoration, true);
 		tracker.onUnvalidated(() =>
 		{
-			if (!OpenedEditors[uriStr].isDirty)
+			if (!editor.isDirty)
 				return panel.dispose();
 			panel.title = "Table Editor (Locked)";
 			panel.webview.postMessage({ command: "disable" });
@@ -80,8 +101,8 @@ export function onEditTableCommand(context: vscode.ExtensionContext)
 		tracker.onContentChange(() =>
 		{
 			if (skip_changes || !tracker.isValid) return;
-			const data = parseTable(document.getText(tracker.range));
-			panel.webview.postMessage({ command: "set_data", data });
+			if (!editor.isDirty) changes.clear();
+			panel.webview.postMessage({ command: "set_data", data: editorData(document.getText(tracker.range)) });
 		});
 
 		panel.webview.onDidReceiveMessage(async message =>
@@ -91,32 +112,48 @@ export function onEditTableCommand(context: vscode.ExtensionContext)
 				context.globalState.update("tableEditor_" + message.key, message.value);
 				return;
 			}
-			if (message.command == "setDirty")
-			{
-				OpenedEditors[uriStr].isDirty = true;
-				if (!tracker.isValid) return;
-				panel.title = "● Table Editor";
-				return;
-			}
 			if (message.command == "close")
 			{
 				panel.dispose();
 				return;
 			}
-			if (message.command != "saveData") return;
+			if (message.command == "changed")
+			{
+				if (message.kind == "resize" && !maySaveColumnWidths()) return;
+				changes.add(message.kind);
+				if (message.autosave || editor.isDirty) return;
+				editor.isDirty = true;
+				if (tracker.isValid) panel.title = "● Table Editor";
+				return;
+			}
+			if (message.command != "saveData" || !changes.size) return;
 			if (!tracker.isValid)
 			{
 				vscode.window.showErrorMessage("The document has been changed too much, open the editor again");
 				return;
 			}
 			panel.title = "Table Editor";
-			OpenedEditors[uriStr].isDirty = false;
+			editor.isDirty = false;
+			const widthsOnly = changes.size == 1 && changes.has("resize");
+			const saveWidths = (changes.has("resize") || changes.has("columns") && hasWidths) && maySaveColumnWidths();
+			changes.clear();
+			if (widthsOnly && !saveWidths) return;
+			const { align, rows, columnWidths: widths } = message.newData as MarkdownTable;
+			const columnWidths = saveWidths ? getColumnWidths(widths) : savedWidths?.slice(0, align.length);
+			const table = stringifyTable({ align, rows, bordered, columnWidths }, uri);
+			if (table == document.getText(tracker.range)) return;
 			const edit = new vscode.WorkspaceEdit();
-			const table = stringifyTable({ ...message.newData, bordered: data.bordered });
 			edit.replace(uri, tracker.range, table);
 			skip_changes = true;
-			await vscode.workspace.applyEdit(edit);
-			skip_changes = false;
+			let applied: boolean;
+			try { applied = await vscode.workspace.applyEdit(edit); }
+			finally { skip_changes = false; }
+			if (!applied) return;
+			bordered = table.startsWith("|");
+			savedWidths = columnWidths;
+			// A width can also be typed directly into a heading in the editor.
+			hasWidths = !!savedWidths?.some(width => width !== undefined)
+				|| gmd && rows[0].some(value => parseTableHeading(value).width !== undefined);
 			if (!message.silent)
 				vscode.window.showInformationMessage("File was updated");
 		});
@@ -148,9 +185,9 @@ function serializeWebviewData(value: unknown)
 		.replaceAll("\u2029", "\\u2029");
 }
 
-export function stringifyTable(table: MarkdownTable)
+export function stringifyTable(table: MarkdownTable, uri?: vscode.Uri)
 {
-	const config = vscode.workspace.getConfiguration("md2gost");
+	const config = vscode.workspace.getConfiguration("md2gost", uri);
 	return formatMarkdownTable(table, {
 		borderStyle: config.get("tables.borderStyle", "preserve"),
 		compact: config.get("tables.compact", false),

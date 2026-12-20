@@ -42,6 +42,8 @@ def audit(file: Path) -> dict:
         fragments = [(number, count) for number, count in enumerate(counts, 1) if count]
         for number, count in fragments[1:-1]:
             assert count > 1, f"{file}: page {number} has only one line of listing {listing} before another continuation"
+    if file.parent.name == "04-appendices":
+        assert len(re.findall(r"\.{2,}\s*\d+\b", pages[0])) == 3, f"{file}: TOC page numbers are missing"
     if file.parent.name == "includes":
         required = ["BEFORE_TEXT", "INSERT_PDF_BODY", "FIELD_VALUE:", "INSERT_DOCX_SECOND", "AFTER_TEXT", "FINAL_TEXT"]
         positions = [text.find(marker) for marker in required]

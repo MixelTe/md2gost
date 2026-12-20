@@ -1,7 +1,8 @@
 import fs from "fs/promises";
 import path from "path";
-import { Doc, NBSP_GROUPS, defaultNbspGroups, tableRow, type AdmonitionType, type DocHeaderFooter, type DocNode, type NbspGroups, type NodeListItem, type NodeTable, type Rune, type RunicDoc } from "./doc";
+import { DEFAULT_MARGINS, Doc, NBSP_GROUPS, defaultNbspGroups, tableRow, type AdmonitionType, type DocHeaderFooter, type DocNode, type ImageSize, type NbspGroups, type NodeListItem, type NodeSectionBreak, type NodeTable, type PageMargins, type Rune, type RunicDoc } from "./doc";
 import { findClosingBackticks, isEscaped, protectLinkAddresses } from "./inline";
+import { getColumnWidths, parseTableHeading } from "./markdownTable";
 import { createBraceScanner, preprocess, type TemplateExecOptions } from "./preprocessor";
 import { parseHeadingText } from "./sections";
 import { hslToHex, isSignedInteger, toCapitalCase, trimEnd, trimStart, type JSONDict, type JSONValue } from "./utils";
@@ -96,19 +97,8 @@ export async function parseMD(file: string, variables?: JSONDict, templateOption
 	function parseImg(parts: string[]): DocNode
 	{
 		const text = parts[0]!.replaceAll("\\n", "\n").trim() || undefined;
-		const size = parts[2];
-		let width: number | null = null;
-		let height: number | null = null;
-		if (size)
-		{
-			const s = size.split("x");
-			const w = parseInt(s[0] || "");
-			const h = parseInt(s[1] || "");
-			if (isFinite(w)) width = w;
-			if (isFinite(h)) height = h;
-		}
 		const src = trimEnd(trimStart(parts[1]!, "<"), ">");
-		return { type: "image", text, src, width, height, sourceLine: lineI };
+		return { type: "image", text, src, ...parseImageSize(parts[2] || ""), sourceLine: lineI };
 	}
 	function parseCode(text: string)
 	{
@@ -173,18 +163,9 @@ export async function parseMD(file: string, variables?: JSONDict, templateOption
 	}
 	function parseSection(text: string): DocNode
 	{
-		text = text.toLowerCase();
-		const match = /from\s+(\d+)/.exec(text);
-		const num = match ? parseInt(match[1] || "") : NaN;
-		const unpaged = text.includes("unpaged");
-		const portrait = text.includes("portrait");
-		const landscape = text.includes("landscape");
-		return {
-			type: "sectionBreak",
-			pageStart: unpaged ? -1 : isFinite(num) ? num : null,
-			orientation: portrait ? "portrait" : landscape ? "landscape" : null,
-			sourceLine: lineI,
-		};
+		const { options, valid } = parseSectionOptions(text);
+		if (!valid && /\bmargin\b/i.test(text)) warnAt(lineI, "Invalid section margins");
+		return { type: "sectionBreak", ...options, sourceLine: lineI };
 	}
 	function parseHeaderFooter(kind: "header" | "footer", options: string)
 	{
@@ -591,6 +572,63 @@ export function parseLine(line: string): { prefix: Prefix, text: string, level: 
 	return { prefix: "", text: line.trim(), level, parts };
 }
 
+export function parseImageSize(text: string): ImageSize
+{
+	const match = /^(?:(\d+(?:\.\d+)?)(%)?)?(?:\s*x\s*(?:(\d+(?:\.\d+)?)(%)?)?)?$/i.exec(text.trim());
+	const pixelOrPercent = (value: number) => Number.isFinite(value) && value > 0 ? value : null;
+	const size: ImageSize = { width: pixelOrPercent(Number(match?.[1])), height: pixelOrPercent(Number(match?.[3])) };
+	if (match?.[2]) size.widthPercent = true;
+	if (match?.[4]) size.heightPercent = true;
+	return size;
+}
+
+export function parseSectionOptions(text: string)
+{
+	const words = text.toLowerCase().match(/\S+/g) || [];
+	const options: Pick<NodeSectionBreak, "orientation" | "pageStart" | "margins"> = { orientation: null, pageStart: null };
+	let valid = true;
+	for (let i = 0; i < words.length;)
+	{
+		const word = words[i++];
+		if (word == "landscape" || word == "portrait") options.orientation = word;
+		else if (word == "unpaged") options.pageStart = -1;
+		else if (word == "from" && /^\d+$/.test(words[i] || ""))
+		{
+			const start = Number(words[i++]);
+			if (Number.isFinite(start)) options.pageStart ??= start;
+			else valid = false;
+		}
+		else if (word == "margin")
+		{
+			if (words[i] == "default")
+			{
+				options.margins = "default";
+				i++;
+				continue;
+			}
+			const first = i;
+			const sides = options.margins == "default" ? { ...DEFAULT_MARGINS } : { ...options.margins };
+			while (Object.hasOwn(DEFAULT_MARGINS, words[i] || ""))
+			{
+				const side = words[i++] as keyof PageMargins;
+				const value = words[i] || "";
+				if (!/^\d+(?:\.\d+)?$/.test(value) || !Number.isFinite(Number(value)))
+				{
+					valid = false;
+					break;
+				}
+				sides[side] = Number(value);
+				i++;
+			}
+			if (i == first) valid = false;
+			options.margins = sides;
+		}
+		else valid = false;
+	}
+	if (!valid) delete options.margins;
+	return { options, valid };
+}
+
 export function stringifyDict(dict: Record<string, JSONValue>)
 {
 	const r = {} as Record<string, string>;
@@ -644,14 +682,20 @@ function findTables(nodes: DocNode[], hasHeader: boolean = true)
 			v.startsWith(":") && v.endsWith(":") ? "c" :
 				v.endsWith(":") ? "r" : "l" as const);
 		let sourceLine = node.sourceLine + offset;
-		const rows = [tableRow(sourceLine++, ...header)];
+		const headings = header.map(parseTableHeading);
+		const widths = headings.map(heading => heading.width);
+		const rows = [tableRow(sourceLine++, ...headings.map(heading => heading.text))];
 		for (const line of lines.slice(2 + offset))
 		{
 			const row = trim(line).split(/(?<!\\)\|/).map(v => v.trim());
 			while (row.length < cols.length) row.push("");
+			while (widths.length < row.length) widths.push(undefined);
 			rows.push(tableRow(++sourceLine, ...row));
 		}
-		const table: NodeTable = { type: "table", align, rows, sourceLine: node.sourceLine, ...(hasHeader ? {} : { header: false }) };
+		const table: NodeTable = { type: "table", align, rows, sourceLine: node.sourceLine };
+		const columnWidths = getColumnWidths(widths);
+		if (columnWidths) table.columnWidths = columnWidths;
+		if (!hasHeader) table.header = false;
 		nodes.splice(i, 1, table);
 		const prev = nodes[i - 1];
 		if (offset > 0)

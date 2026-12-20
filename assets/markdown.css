@@ -59,6 +59,13 @@
 .md2gost_header_footer_content > :last-child {
 	margin-bottom: 0;
 }
+.md2gost_fixed_table {
+	display: table;
+	width: 100%;
+	table-layout: fixed;
+	overflow-wrap: anywhere;
+}
+
 .md2gost_header_footer_content table {
 	width: 100%;
 	margin: 0;

@@ -1,8 +1,9 @@
 import path from "path";
 import { CodeLens, CompletionItem, CompletionItemKind, Diagnostic, DiagnosticSeverity, DocumentDropEdit, EventEmitter, Hover, InlayHint, InlayHintKind, InlineCompletionItem, languages, MarkdownString, Range, SnippetString, Uri, window, workspace, type CancellationToken, type CodeLensProvider, type DataTransfer, type DocumentDropEditProvider, type ExtensionContext, type Position, type TextDocument, type TextEditor } from "vscode";
-import type { NbspGroup } from "./doc";
+import { DEFAULT_MARGINS, type NbspGroup } from "./doc";
 import { isEscaped } from "./inline";
 import { AMP_CODES } from "./parser";
+import { HEADING_FORMATS, parseHeadingText, type HeadingFormat } from "./sections";
 import { choice, isSignedInteger, repeat } from "./utils";
 
 const entityCompletions = {
@@ -39,6 +40,8 @@ export function md_completion(document: TextDocument, position: Position): Compl
 				return item;
 			});
 	}
+	const headingAttribute = headingAttributeAt(line.text, position.character);
+	if (headingAttribute) return completeHeadingAttribute(headingAttribute, position);
 	// if (!linePrefix.startsWith("!")) return;
 	const res = [] as CompletionItem[];
 	if (linePrefix == "!" || linePrefix == "")
@@ -155,6 +158,20 @@ export function md_completion(document: TextDocument, position: Position): Compl
 	if (linePrefix.startsWith("!!section "))
 	{
 		const base = linePrefix.slice(0, linePrefix.lastIndexOf(" ") + 1);
+		const margin = /\bmargin +((?:(?:top|right|bottom|left) +\d+(?:\.\d+)? +)*)$/.exec(base);
+		if (margin)
+		{
+			const sides = { left: "Левое поле", right: "Правое поле", top: "Верхнее поле", bottom: "Нижнее поле" };
+			for (const side of Object.keys(sides) as (keyof typeof sides)[])
+				if (!margin[1]!.includes(side))
+					addHint(linePrefix, base + side, sides[side] + " в миллиметрах", undefined, String(DEFAULT_MARGINS[side]));
+			if (!margin[1])
+			{
+				addHint(linePrefix, base + "default", "Вернуть стандартные поля");
+				return res;
+			}
+		}
+		if (/ (?:from|top|right|bottom|left) +$/.test(base)) return res;
 
 		if (!linePrefix.includes("landscape") && !linePrefix.includes("portrait"))
 		{
@@ -166,6 +183,10 @@ export function md_completion(document: TextDocument, position: Position): Compl
 			addHint(linePrefix, base + "unpaged", "Без нумерации", "Полностью отключает нумерацию на страницах раздела");
 			addHint(linePrefix, base + "from", "Начать нумерацию с N", "Сбрасывает счетчик страниц на число N", "2");
 		}
+		if (!linePrefix.includes("margin"))
+			addHint(linePrefix, base + "margin ", "Поля страницы", "Задаёт поля раздела в миллиметрах", undefined, undefined, item =>
+				item.command = { command: "editor.action.triggerSuggest", title: "Trigger Suggest" },
+			);
 	}
 
 	addHint(linePrefix, "!!rule ", "Вставить правило", undefined, undefined, undefined, item =>
@@ -275,6 +296,68 @@ export function md_completion(document: TextDocument, position: Position): Compl
 	return res;
 }
 
+const headingAttributeHelp = {
+	section: "Центрирует заголовок и начинает блок с новой страницы. Счётчики глав и объектов по разделам сохраняются.",
+	no_toc: "Исключает заголовок из оглавления.",
+	fmt: "Выбирает оформление раздела при произвольном названии заголовка.",
+};
+const headingFormatHelp: Record<HeadingFormat, string> = {
+	titlepage: "Оформляет заголовок как текст титульной страницы и добавляет разрыв после него.",
+	abstract: "Добавляет статистику отчёта и оформляет ключевые слова.",
+	toc: "Создаёт автоматическое оглавление с новой страницы.",
+	terms: "Преобразует список терминов и определений в таблицу.",
+	abbreviations: "Преобразует список сокращений в отдельные абзацы.",
+	introduction: "Центрирует заголовок и начинает следующий раздел с новой страницы.",
+	conclusion: "Центрирует заголовок и начинает заключение с новой страницы.",
+	sources: "Оформляет список источников и ссылки на него в тексте.",
+	appendices: "Начинает раздел приложений и нумерует следующие заголовки буквами.",
+};
+
+function headingAttributeAt(line: string, character: number)
+{
+	const marker = /^ {0,3}#{1,6}[ \t]+/.exec(line);
+	if (!marker) return;
+	const suffix = /[ \t]+\{([^{}]*)(\})?[ \t]*$/.exec(line);
+	if (!suffix || !line.slice(marker[0].length, suffix.index).trim()) return;
+	const listStart = suffix.index + suffix[0].indexOf("{") + 1;
+	const listEnd = listStart + suffix[1]!.length;
+	if (character < listStart || character > listEnd) return;
+
+	const start = Math.max(listStart, line.lastIndexOf(",", character - 1) + 1);
+	const nextComma = line.indexOf(",", character);
+	const end = nextComma < 0 ? listEnd : Math.min(listEnd, nextComma);
+	const text = line.slice(start, end);
+	return {
+		title: line.slice(marker[0].length),
+		start, end, text,
+		used: (line.slice(listStart, start) + line.slice(end, listEnd)).split(",").map(attribute => attribute.split("=")[0]!.trim()),
+		closeOnInsert: !suffix[2] && end == listEnd,
+	};
+}
+
+function completeHeadingAttribute(attribute: NonNullable<ReturnType<typeof headingAttributeAt>>, position: Position)
+{
+	const prefix = attribute.text.slice(0, position.character - attribute.start).trimStart();
+	const end = Math.max(position.character, attribute.start + attribute.text.trimEnd().length);
+	const format = /^fmt[ \t]*=[ \t]*([a-z]*)$/.exec(prefix);
+	const choices = format
+		? HEADING_FORMATS.map(name => [name, headingFormatHelp[name]] as const)
+		: Object.entries(headingAttributeHelp);
+	const typed = format ? format[1]! : prefix;
+	return choices.filter(([name]) =>
+		name.startsWith(typed) && !attribute.used.includes(format ? "fmt" : name),
+	).map(([name, description]) =>
+	{
+		const key = name == "fmt" ? "fmt=" : name;
+		const item = new CompletionItem(key, CompletionItemKind.Constant);
+		item.range = new Range(position.line, position.character - typed.length, position.line, end);
+		item.insertText = key + (attribute.closeOnInsert && name != "fmt" ? "}" : "");
+		item.documentation = new MarkdownString(description);
+		if (name == "fmt") item.command = { command: "editor.action.triggerSuggest", title: "Trigger Suggest" };
+		return item;
+	});
+}
+
 export function md_inlineCompletion(document: TextDocument, position: Position): InlineCompletionItem[] | undefined
 {
 	// if (!document.fileName.endsWith(".g.md")) return;
@@ -322,6 +405,19 @@ export function md_hover(document: TextDocument, position: Position): Hover | un
 	// const range = document.getWordRangeAtPosition(position);
 	// const word = document.getText(range);
 	const line = document.lineAt(position).text;
+	const headingAttribute = headingAttributeAt(line, position.character);
+	if (headingAttribute && parseHeadingText(headingAttribute.title).suffix)
+	{
+		const key = headingAttribute.text.trim();
+		const value = /^fmt[ \t]*=[ \t]*([a-z]+)$/.exec(key)?.[1];
+		const description = value ? headingFormatHelp[value as HeadingFormat] : headingAttributeHelp[key as keyof typeof headingAttributeHelp];
+		if (description)
+		{
+			const content = new MarkdownString("### Атрибут заголовка `" + key + "`\n\n" + description);
+			const start = headingAttribute.start + headingAttribute.text.length - headingAttribute.text.trimStart().length;
+			return new Hover(content, new Range(position.line, start, position.line, start + key.length));
+		}
+	}
 	if (line.startsWith("!!rule"))
 	{
 		const lineNorm = line.replaceAll(/\s+/g, " ").trim().toLowerCase();
@@ -345,13 +441,19 @@ export function md_hover(document: TextDocument, position: Position): Hover | un
 	{
 		const content = new MarkdownString();
 		content.appendMarkdown("### Разрыв секции\n");
-		content.appendText("Создаёт разрыв секции в документе.");
+		content.appendText("Начинает раздел с новой страницы. Параметр margin задаёт поля в миллиметрах, margin default возвращает стандартные поля.");
 		content.appendCodeblock(`
-!!section
+!!section unpaged
 Секция без нумерации страниц
 
 !!section from 3
 Секция с нумерацией страниц начиная с 3
+
+!!section landscape margin left 25 right 15
+Альбомный раздел с заданными полями
+
+!!section margin default
+Раздел со стандартными полями
 `.trim());
 		return new Hover(content);
 	}
@@ -1362,7 +1464,7 @@ const Headings: {
 	keyword: "ОГЛАВЛЕНИЕ",
 	short: "",
 	doc: `### Раздел документа: Оглавление
-Ключевое слово для вставки автогенерируемого оглавления в документ.\n
+Ключевое слово для вставки автогенерируемого оглавления с новой страницы.\n
 #### Требуемый формат раздела:
 \`\`\`md
 # ОГЛАВЛЕНИЕ

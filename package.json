@@ -3,7 +3,7 @@
   "displayName": "md2gost",
   "description": "Converts markdown to docx format, trying to comply with GOST standards",
   "icon": "imgs/icon.png",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "publisher": "MixelTe",
   "license": "MIT",
   "repository": {
@@ -162,6 +162,12 @@
           "default": true,
           "description": "Отображать кнопку для открытия визуального редактора таблиц."
         },
+        "md2gost.tables.editor.saveColumnWidths": {
+          "type": "string",
+          "enum": ["on", "off", "existing"],
+          "default": "on",
+          "description": "Записывать изменённые ширины столбцов в .g.md: on – всегда, off – отключено, existing – если в таблице уже указана ширина. Для обычных .md запись отключена."
+        },
         "md2gost.tables.borderStyle": {
           "type": "string",
           "enum": [
@@ -231,7 +237,7 @@
           "type": "string",
           "enum": ["auto", "word", "libreoffice"],
           "default": "auto",
-          "description": "Движок экспорта. auto: Word при его наличии в Windows, иначе LibreOffice; на Linux и macOS — LibreOffice."
+          "description": "Движок экспорта. auto: Word при его наличии в Windows, иначе LibreOffice; на Linux и macOS – LibreOffice."
         },
         "md2gost.render.sofficePath": {
           "type": "string",

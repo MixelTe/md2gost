@@ -13,6 +13,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 ### Security
 
+## [1.10.0] - 2026-12-20
+### Added
+- percentage widths in table headings such as `Description {60%}` for Markdown preview and DOCX export, with automatic sizing for tables without width attributes
+- `md2gost.tables.editor.saveColumnWidths` to save resized columns in all `.g.md` tables by default, only in tables with existing widths, or never
+- fixed column widths in the DOCX viewer and DOCX-to-`.g.md` conversion for tables with a fixed grid
+- percentage image dimensions such as `{60%}`, `{x60%}`, and `{60%x300}` in Markdown preview and export
+- per-section margins in millimeters with `!!section margin`, inheritance for unspecified sides, and `margin default` to restore the standard margins
+- completion and hover help for heading attributes, built-in `fmt` values, and section margins
+### Changed
+- update the report-writing skill and chat guide with examples of column widths, image sizes, and section margins
+### Fixed
+- start the table of contents on a new page without duplicating an existing page break
+- align table-of-contents page numbers with the section margins and prevent LibreOffice from clipping them
+
 ## [1.9.0] - 2026-12-09
 ### Added
 - `!!rule pages offset` to adjust the `[!pages]` counter in body text and headers or footers when external DOCX or PDF inserts change the final page count, with editor completion and PDF export through Word and LibreOffice

@@ -11,7 +11,7 @@ const FORMAT_HEADINGS = {
 	sources: SOURCE_HEADINGS,
 	appendices: ["ПРИЛОЖЕНИЯ"],
 } satisfies Record<string, readonly string[]>;
-const HEADING_FORMATS = Object.keys(FORMAT_HEADINGS) as HeadingFormat[];
+export const HEADING_FORMATS: readonly HeadingFormat[] = Object.keys(FORMAT_HEADINGS) as HeadingFormat[];
 export const SPECIAL_HEADINGS: readonly string[] = HEADING_FORMATS.filter(format => format != "titlepage")
 	.flatMap(format => FORMAT_HEADINGS[format]);
 

@@ -186,6 +186,7 @@ export interface NodeTitle
 	text: string,
 	level: number,
 	center?: boolean,
+	pageBreakBefore?: boolean,
 	attributes?: HeadingAttributes,
 }
 
@@ -209,6 +210,7 @@ export interface NodeTable
 	title?: string,
 	rows: DocNode[][],
 	align: NodeTableAlign[],
+	columnWidths?: number[],
 	header?: boolean,
 	normalFontSize?: boolean,
 }
@@ -240,6 +242,24 @@ export interface NodeImage
 	src: string,
 	width: number | null,
 	height: number | null,
+	widthPercent?: boolean,
+	heightPercent?: boolean,
+}
+
+export type ImageSize = Pick<NodeImage, "width" | "height" | "widthPercent" | "heightPercent">;
+
+export function maxImageSize(orientation: DocPageOrientation)
+{
+	return orientation == "landscape" ? { width: 950, height: 600 } : { width: 600, height: 900 };
+}
+
+export function imageSizeInPixels(size: ImageSize, page: { width: number, height: number })
+{
+	const { width, height } = size;
+	return {
+		width: width && size.widthPercent ? width / 100 * page.width : width,
+		height: height && size.heightPercent ? height / 100 * page.height : height,
+	};
 }
 
 export interface NodeCode
@@ -268,12 +288,16 @@ export interface NodeExternalDoc
 }
 
 export type DocPageOrientation = "portrait" | "landscape";
+export type PageMargins = { top: number, right: number, bottom: number, left: number };
+export const DEFAULT_MARGINS: PageMargins = { top: 20, right: 15, bottom: 20, left: 30 };
+
 export interface NodeSectionBreak
 {
 	type: "sectionBreak",
 	sourceLine: number,
 	pageStart: number | null,
 	orientation: DocPageOrientation | null,
+	margins?: Partial<PageMargins> | "default",
 	header?: DocHeaderFooter,
 	footer?: DocHeaderFooter,
 }

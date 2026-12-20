@@ -287,6 +287,21 @@ suite("DOCX antirender", () =>
 		assert.equal(text, "<br> &amp; | VALUE");
 	}));
 
+	test("imports column percentages only from fixed table grids", async () => withTempDir(async dir =>
+	{
+		const grid = '<w:tblGrid><w:gridCol w:w="1000"/><w:gridCol w:w="3000"/></w:tblGrid>';
+		const row = "<w:tr><w:tc>" + paragraph("A {25%} ") + "</w:tc><w:tc>" + paragraph("B") + "</w:tc></w:tr>";
+		for (const layout of ["fixed", "autofit"])
+		{
+			const input = await fixture(dir, `<w:tbl><w:tblPr><w:tblLayout w:type="${layout}"/></w:tblPr>${grid}${row}</w:tbl>`);
+			const markdown = serializeMD(await parseDocx(input));
+			assert.ok(markdown.includes("A \\{25%}"));
+			assert.equal(markdown.includes("B {75%}"), layout == "fixed");
+		}
+		const missing = await fixture(dir, '<w:tbl><w:tblPr><w:tblLayout w:type="fixed"/></w:tblPr>' + row + "</w:tbl>");
+		assert.doesNotMatch(serializeMD(await parseDocx(missing)), /B \{\d+%\}/);
+	}));
+
 	test("maps warnings to retained blocks and keeps unrepresentable code in comments", async () => withTempDir(async dir =>
 	{
 		const input = await fixture(dir, paragraph("```inner", style("ListingCode")) + "<w:tbl><w:tr><w:tc><w:p/></w:tc><w:tc><w:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></w:p></w:tc><w:tc>" + paragraph("(1)") + "</w:tc></w:tr></w:tbl>");

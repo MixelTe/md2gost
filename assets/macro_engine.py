@@ -231,7 +231,12 @@ def align_table_of_contents(document, toc):
         base_indent = style.ParaLeftMargin + style.ParaFirstLineIndent
         paragraph.ParaLeftMargin = base_indent
         paragraph.ParaFirstLineIndent = 0
-        prefix = re.match(r"^[0-9]+(?:\.[0-9]+)*\.?[ \t\u00a0]+", paragraph.getString())
+        entry = paragraph.getString()
+        if "\t" in entry:
+            # Writer places the page-number tab at the text boundary and clips
+            # its number if the imported style reserves a right indent for Word.
+            paragraph.ParaRightMargin = 0
+        prefix = re.match(r"^[0-9]+(?:\.[0-9]+)*\.?[ \t\u00a0]+", entry)
         if prefix is None:
             continue
         view.gotoRange(paragraph.getStart(), False)

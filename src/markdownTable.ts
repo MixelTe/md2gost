@@ -1,5 +1,5 @@
 import { repeat } from "./utils";
-import { protectCodeSpans } from "./inline";
+import { isEscaped, protectCodeSpans } from "./inline";
 
 export interface TableFormatOptions
 {
@@ -14,9 +14,55 @@ export interface MarkdownTable
 	align: ("l" | "c" | "r")[],
 	rows: string[][],
 	bordered: boolean,
+	columnWidths?: (string | number | undefined)[],
 }
 
-export function parseTable(text: string)
+const columnWidth = /\{([+-]?(?:\d+(?:\.\d+)?|\.\d+))%\}\s*$/;
+
+export function parseTableHeading(text: string): { text: string, width?: string }
+{
+	const size = columnWidth.exec(text);
+	if (!size || isEscaped(text, size.index)) return { text };
+	return { text: text.slice(0, size.index).trimEnd(), width: size[1] };
+}
+
+export function escapeTableHeading(text: string)
+{
+	return text.replace(columnWidth, (match, _, index) => isEscaped(text, index) ? match : "\\" + match);
+}
+
+export function getColumnWidths(values: MarkdownTable["columnWidths"]): number[] | undefined
+{
+	if (!values?.some(value => value !== undefined)) return;
+	const widths = values.map(value =>
+	{
+		const width = Number(value);
+		return Number.isFinite(width) && width > 0 ? width : 0;
+	});
+	const sum = widths.reduce((total, width) => total + width, 0);
+	const missing = widths.filter(width => !width).length;
+	if (missing)
+	{
+		// With no space left, use the same mean as the editor when inserting a column.
+		const fallback = sum < 100 ? (100 - sum) / missing : sum / (widths.length - missing);
+		return normalizeColumnWidths(widths.map(width => width || fallback));
+	}
+	return normalizeColumnWidths(widths);
+}
+
+export function normalizeColumnWidths(widths: number[])
+{
+	const total = widths.reduce((sum, width) => sum + width, 0);
+	if (!Number.isFinite(total) || total <= 0) return widths.map(() => 100 / widths.length);
+	return widths.map(width => width / total * 100);
+}
+
+export function renderColumnGroup(widths: number[])
+{
+	return "<colgroup>" + widths.map(width => `<col style="width: ${width}%">`).join("") + "</colgroup>";
+}
+
+export function parseTable(text: string, readColumnWidths = false)
 {
 	const table: MarkdownTable = { rows: [], align: [], bordered: false };
 	const lines = text.split("\n");
@@ -51,6 +97,15 @@ export function parseTable(text: string)
 	const cols = Math.max(...table.rows.map(l => l.length));
 	for (const row of table.rows)
 		while (row.length < cols) row.push("");
+	if (readColumnWidths && table.rows[0])
+	{
+		const headings = table.rows[0].map(value => parseTableHeading(value));
+		if (headings.some(heading => heading.width !== undefined))
+		{
+			table.rows[0] = headings.map(heading => heading.text);
+			table.columnWidths = headings.map(heading => heading.width);
+		}
+	}
 
 	return table;
 }
@@ -76,6 +131,12 @@ export function stringifyTable(table: MarkdownTable, options: TableFormatOptions
 				const ticks = /^`+/.exec(v)![0];
 				return v.replaceAll("|", "\\|").replaceAll(/\n+/g, s => `${ticks}${repeat(s.length, "<br>").join("")}${ticks}`);
 			});
+			const width = i == 0 ? table.columnWidths?.[j] : undefined;
+			if (width !== undefined)
+			{
+				const value = typeof width == "number" ? Math.max(0.0001, Number(width.toFixed(4))) : width;
+				row[j] += (row[j] ? " " : "") + "{" + value + "%}";
+			}
 			lens[j] = Math.max(lens[j], row[j].length);
 		}
 	}

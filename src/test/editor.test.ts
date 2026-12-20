@@ -5,6 +5,7 @@ import type * as Formatter from "../formatter";
 import type * as Preview from "../markdownPlugin";
 import type * as IntelliSense from "../intellisense";
 import type * as ImagePaste from "../markdownImageReplacePaste";
+import type * as TableEditor from "../tableEditor";
 
 // Exercise editor integrations in Node without requiring a running extension host.
 const settings: Record<string, unknown> = {};
@@ -24,6 +25,10 @@ class Range
 }
 const stub = {
 	Range,
+	Uri: { file: String },
+	ViewColumn: {},
+	OverviewRulerLane: {},
+	DecorationRangeBehavior: {},
 	CompletionItem: class
 	{
 		constructor(public label: unknown, public kind: unknown) { }
@@ -62,6 +67,7 @@ let formatter: typeof Formatter;
 let preview: typeof Preview;
 let intellisense: typeof IntelliSense;
 let imagePaste: typeof ImagePaste;
+let tableEditor: typeof TableEditor;
 try
 {
 	loader._load = function (name: string, ...args: any[])
@@ -72,6 +78,7 @@ try
 	preview = require("../markdownPlugin");
 	intellisense = require("../intellisense");
 	imagePaste = require("../markdownImageReplacePaste");
+	tableEditor = require("../tableEditor");
 }
 finally { loader._load = originalLoad; }
 
@@ -216,6 +223,50 @@ suite("editor integrations", () =>
 		assert.equal(complete("See \\[#").length, 0);
 	});
 
+	test("suggests the remaining section margins and keeps the numbering options", () =>
+	{
+		const complete = (text: string) => intellisense.md_completion(
+			{ lineAt: () => ({ text, range: { end: { line: 0, character: text.length } } }) } as any,
+			{ line: 0, character: text.length } as any,
+		)?.map(item => item.insertText);
+		assert.deepEqual(complete("!!section margin "), ["left 30", "right 15", "top 20", "bottom 20", "default"]);
+		assert.deepEqual(complete("!!section landscape margin left 25 "), ["right 15", "top 20", "bottom 20", "unpaged", "from 2"]);
+		assert.deepEqual(complete("!!section from 3 margin top "), []);
+	});
+
+	test("completes heading attributes and replaces only the active entry", () =>
+	{
+		const complete = (text: string, character = text.length) => intellisense.md_completion(
+			{ lineAt: () => ({ text, range: { end: { line: 0, character: text.length } } }) } as any,
+			{ line: 0, character } as any,
+		) || [];
+		const choices = complete("## Заголовок {");
+		assert.deepEqual(choices.map(item => item.insertText), ["section}", "no_toc}", "fmt="]);
+		assert.equal(choices[2]!.command?.command, "editor.action.triggerSuggest");
+		assert.deepEqual(complete("# Заголовок {section, ").map(item => item.insertText), ["no_toc}", "fmt="]);
+		assert.equal(complete("# Заголовок {fmt=").length, 9);
+		assert.deepEqual(complete("# Заголовок {s, no_toc}", 14).map(item => item.insertText), ["section"]);
+		assert.deepEqual(complete("# Заголовок {fmt=toc, fmt=").map(item => item.insertText), []);
+		assert.deepEqual(complete("# Заголовок \\{").map(item => item.insertText), []);
+		assert.deepEqual(complete("Строка {").map(item => item.insertText), []);
+
+		const text = "## Заголовок {fmt = toq, no_toc}";
+		const start = text.indexOf("toq");
+		const [toc] = complete(text, start + 2);
+		assert.equal(toc?.insertText, "toc");
+		assert.deepEqual((toc!.range as Range).start, { line: 0, character: start });
+		assert.deepEqual((toc!.range as Range).end, { line: 0, character: start + 3 });
+	});
+
+	test("shows hover help for the heading attribute under the cursor", () =>
+	{
+		const text = "# Заголовок {section, fmt=terms}";
+		const hover = (character: number) => intellisense.md_hover({ lineAt: () => ({ text }) } as any, { line: 0, character } as any);
+		assert.match((hover(text.indexOf("section") + 2)?.contents as any).value, /Центрирует заголовок/);
+		assert.match((hover(text.indexOf("terms") + 2)?.contents as any).value, /список терминов/);
+		assert.equal(hover(text.indexOf("Заголовок")), undefined);
+	});
+
 	test("formatting preserves fenced code in lists, quotes and longer fences", async () =>
 	{
 		const blocks = [
@@ -309,6 +360,110 @@ suite("editor integrations", () =>
 		assert.equal(await format(String.raw`# \РЕФЕРАТ`, "readme.md"), String.raw`# \РЕФЕРАТ`);
 	});
 
+	test("applies the column width setting to both dirty notifications and saved edits", async () =>
+	{
+		const key = "tables.editor.saveColumnWidths";
+		const subscribe = () => ({ dispose() {} });
+		let receive: (message: unknown) => Promise<void>;
+		let dispose: () => void;
+		const panel = {
+			title: "Table Editor",
+			webview: { html: "", asWebviewUri: () => "", onDidReceiveMessage: (fn: typeof receive) => receive = fn },
+			onDidChangeViewState: subscribe, onDidDispose: (fn: typeof dispose) => dispose = fn,
+			dispose: () => dispose(),
+		};
+		const uri = { fsPath: "", toString: () => uri.fsPath };
+		const original = "|A {25%}|B|\n|---|---|\n|1|2|";
+		let text = original;
+		Object.assign(stub.window, {
+			createWebviewPanel: () => panel, createTextEditorDecorationType: subscribe, visibleTextEditors: [],
+			onDidChangeActiveTextEditor: subscribe, onDidChangeVisibleTextEditors: subscribe,
+		});
+		Object.assign(stub.workspace, {
+			textDocuments: [{ uri, getText: () => text }], onDidChangeTextDocument: subscribe,
+			applyEdit: async (edit: InstanceType<typeof stub.WorkspaceEdit>) => { text = edit.replacement!.text; return true; },
+		});
+		const open = tableEditor.onEditTableCommand({
+			extensionPath: ".", asAbsolutePath: String, globalState: { get: () => false }, subscriptions: [],
+		} as any);
+		const change = (kind: string, autosave = false) => receive({ command: "changed", kind, autosave });
+		const saveData = (rows: string[][], columnWidths = [40, 60]) =>
+			receive({ command: "saveData", newData: { rows, align: columnWidths.map(() => "l"), columnWidths }, silent: true });
+		for (const [file, mode, marked, save] of [
+			["test.g.md", "off", true, false], ["test.g.md", "existing", false, false],
+			["test.g.md", "existing", true, true], ["test.g.md", "on", false, true], ["test.md", "on", true, false],
+		] as const)
+		{
+			uri.fsPath = file;
+			settings[key] = mode;
+			const source = marked ? original : original.replace(" {25%}", "");
+			text = source;
+			await open(uri as any, new Range(0, 0, 2, 5) as any);
+			const rows = [[file == "test.md" && marked ? "A {25%}" : "A", "B"], ["1", "2"]];
+			await saveData(rows);
+			assert.equal(text, source);
+			await change("resize");
+			assert.equal(panel.title.startsWith("●"), save);
+			await saveData(rows);
+			if (save) assert.match(text, /A \{40%\}.*B \{60%\}/);
+			else assert.equal(text, source);
+			const saved = text;
+			await saveData(rows, [20, 80]);
+			assert.equal(text, saved);
+			rows[1]![0] = "edited";
+			await change("content", true);
+			assert.equal(panel.title, "Table Editor");
+			await saveData(rows, [20, 80]);
+			assert.match(text, /edited/);
+			assert.doesNotMatch(text, /\{20%\}/);
+			assert.equal(text.includes("{40%}"), save);
+			assert.equal(text.includes("{25%}"), marked && !save);
+			assert.equal(text.includes("{60%}"), save);
+			if (file == "test.g.md")
+			{
+				settings[key] = "off";
+				await change("resize");
+				assert.equal(panel.title, "Table Editor");
+				await change("content");
+				assert.ok(panel.title.startsWith("●"));
+				rows[1]![0] = "mixed";
+				await saveData(rows, [20, 80]);
+				assert.match(text, /mixed/);
+				assert.doesNotMatch(text, /\{20%\}/);
+				if (!marked && !save)
+				{
+					rows[0]![0] = "A {30%}";
+					await change("content");
+					await saveData(rows);
+					settings[key] = "existing";
+					await change("resize", true);
+					await change("content", true);
+					rows[0]![0] = "A";
+					await saveData(rows);
+					assert.match(text, /A \{40%\}.*B \{60%\}/);
+				}
+			}
+			panel.dispose();
+		}
+
+		uri.fsPath = "test.g.md";
+		settings[key] = "off";
+		text = "A | B {25%}\n---|---\n1 | 2";
+		await open(uri as any, new Range(0, 0, 2, 5) as any);
+		await change("content");
+		await saveData([["A", "B"], ["edited", "2"]]);
+		assert.match(text, /^A\s*\|\s*B \{25%\}\n/);
+		await change("columns");
+		await saveData([["A"], ["edited"]], [100]);
+		assert.match(text, /^\|/);
+		settings[key] = "existing";
+		await change("columns");
+		await saveData([["A", "C"], ["edited", "3"]]);
+		assert.match(text, /^\|\s*A\s*\|\s*C\s*\|/);
+		assert.doesNotMatch(text, /%\}/);
+		panel.dispose();
+	});
+
 	test("formats table cells and supports the configuration opt-out", async () =>
 	{
 		const source = "| L | Centre | Right |\n|:---|:---:|---:|\n| a | b | 1 |";
@@ -343,6 +498,47 @@ suite("editor integrations", () =>
 		assert.equal((html.match(/class="md2gost_toc-entry"/g) || []).length, 2);
 		assert.ok(html.includes('href="#реферат"'));
 		assert.doesNotMatch(html, /Отчет #|\\РЕФЕРАТ/);
+	});
+
+	test("previews fixed table widths and mixed image sizes only for md2gost Markdown", async () =>
+	{
+		const md = new MarkdownIt();
+		preview.markdownItPlugin(md);
+		const table = "| A {10%} | B | C \\{25%} |\n|---|---|---|\n| 1 | 2 | 3 |";
+		const source = [
+			table, "", "| A | B |\n|---|---|\n| 1 | 2 |", "", "![](portrait.png){x60%}", "",
+			"!!section landscape margin top 40", "", "![](landscape.png){60%x40%}",
+		].join("\n");
+		const html = md.render(source, { currentDocument: { fsPath: "test.g.md" } });
+		assert.equal((html.match(/class="md2gost_fixed_table"/g) || []).length, 1);
+		assert.match(html, /<colgroup><col style="width: 10%"><col style="width: 45%"><col style="width: 45%"><\/colgroup>/);
+		assert.match(html, /<th>C \{25%\}<\/th>/);
+		assert.doesNotMatch(html, /\{10%\}/);
+		assert.match(html, /<img src="portrait.png"[^>]+height="540"/);
+		assert.match(html, /<img src="landscape.png"[^>]+width="570" height="240"/);
+		assert.doesNotMatch(md.render(table, { currentDocument: { fsPath: "test.md" } }), /<colgroup>/);
+		const oversized = md.render("| A {150%} | B {50%} |\n|---|---|\n| 1 | 2 |", { currentDocument: { fsPath: "test.g.md" } });
+		assert.ok(oversized.includes('<col style="width: 75%"><col style="width: 25%">'));
+		assert.match(await format(table), /A \{10%\}.*C \\\{25%\}/);
+	});
+
+	test("uses the current orientation for image sizes and leaves unrelated text alone", () =>
+	{
+		const md = new MarkdownIt();
+		preview.markdownItPlugin(md);
+		const source = [
+			"# !!section landscape", "", "![](portrait.png){x60%}", "!!section landscape",
+			"![](wide.png){60%}", "!!section margin left 75", "![](mixed.png){350x60%}",
+			"!!section portrait", "![](tall.png){x130%}", "![](pixels.png){100x}",
+			"![](other.png){not-a-size}",
+		].join("\n");
+		const html = md.render(source, { currentDocument: { fsPath: "test.g.md" } });
+		assert.match(html, /portrait.png"[^>]+height="540"/);
+		assert.match(html, /wide.png"[^>]+width="570"/);
+		assert.match(html, /mixed.png"[^>]+width="350" height="360"/);
+		assert.match(html, /tall.png"[^>]+height="900"/);
+		assert.match(html, /pixels.png"[^>]+width="100"/);
+		assert.match(html, /\{not-a-size\}/);
 	});
 
 	test("previews heading attributes and keeps them in the Markdown formatter", async () =>

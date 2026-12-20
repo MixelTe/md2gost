@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import MarkdownIt from "markdown-it";
 import { parseDocx, type DocxNode, type DocxRune, type ParsedDocx } from "./antirender";
+import { renderColumnGroup } from "./markdownTable";
 
 const viewType = "md2gost.docxPreview";
 const escapeHtml = new MarkdownIt("zero").utils.escapeHtml;
@@ -172,7 +173,10 @@ export function docxHtml(doc: ParsedDocx): string
 				case "text": return `<p ${id}>${inline(node.text) || "<br>"}</p>`;
 				case "listItem": return `<div ${id} class="list-item" style="margin-left: ${node.level * 1.5}em"><span class="list-label">${escapeHtml(node.label)}</span><div>${inline(node.text)}</div></div>`;
 				case "code": return `<figure ${id}>${caption}<pre><code>${escapeHtml(node.text)}</code></pre></figure>`;
-				case "table": return `<figure ${id}>${caption}<div class="table"><table>${node.rows.map(row => `<tr>${row.map(cell => `<td>${nodes(cell)}</td>`).join("")}</tr>`).join("")}</table></div></figure>`;
+				case "table":
+					const columns = node.columnWidths ? renderColumnGroup(node.columnWidths) : "";
+					const rows = node.rows.map(row => `<tr>${row.map(cell => `<td>${nodes(cell)}</td>`).join("")}</tr>`).join("");
+					return `<figure ${id}>${caption}<div class="table"><table${columns ? ' class="fixed-table"' : ""}>${columns}${rows}</table></div></figure>`;
 				case "image": return `<figure ${id} class="image">${image(node.image, node.width, node.height)}${caption}</figure>`;
 				case "pageBreak": return `<div ${id} class="page-break">Разрыв страницы</div>`;
 				case "toc": return `<p ${id} class="unsupported">Оглавление (поле Word)</p>`;
@@ -207,6 +211,8 @@ pre { background: var(--vscode-textCodeBlock-background); padding: 12px; overflo
 pre code { white-space: pre; background: transparent; }
 .table { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; }
+.fixed-table { table-layout: fixed; overflow-wrap: anywhere; }
+.fixed-table td { min-width: 0; }
 td { border: 1px solid var(--vscode-panel-border); padding: 6px 10px; vertical-align: top; min-width: 40px; }
 td > p:first-child { margin-top: 0; }
 td > p:last-child { margin-bottom: 0; }

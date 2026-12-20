@@ -44,6 +44,7 @@ export function enrichDoc(doc: Doc, logwarn: (msg: string) => void = console.war
 		else if (node.type == "title" && format == "toc")
 		{
 			node.level = 0;
+			node.pageBreakBefore = true;
 			doc.nodes.splice(i + 1, 0, { type: "tableOfContents", sourceLine: node.sourceLine });
 		}
 		else if (node.type == "title" && format == "terms")
@@ -235,15 +236,16 @@ export function enrichDoc(doc: Doc, logwarn: (msg: string) => void = console.war
 		}
 	}
 
-	// Section breaks and the TOC already begin a new page. Preserve explicit
-	// Markdown breaks, but do not add another automatic empty page beside them.
+	// Preserve explicit Markdown breaks and skip automatic breaks where
+	// a section break or the TOC already starts a new page.
 	for (let i = 0; i < doc.nodes.length; i++)
 	{
 		const node = doc.nodes[i];
 		if (!automaticBreaks.has(node)) continue;
 		const prev = doc.nodes[i - 1];
 		const next = doc.nodes[i + 1];
-		if (!prev || prev.type == "pageBreak" || prev.type == "sectionBreak" || prev.type == "tableOfContents" || next?.type == "sectionBreak")
+		if (!prev || prev.type == "pageBreak" || prev.type == "sectionBreak" || prev.type == "tableOfContents"
+			|| next?.type == "sectionBreak" || (next?.type == "title" && next.pageBreakBefore))
 			doc.nodes.splice(i--, 1);
 	}
 }

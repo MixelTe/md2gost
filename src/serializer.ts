@@ -1,8 +1,8 @@
-import { AlignmentType, Bookmark, BorderStyle, convertMillimetersToTwip, Document, ExternalHyperlink, Footer, Header, ImageRun, InternalHyperlink, LevelFormat, LineRuleType, Packer, PageBreak, PageNumber, PageOrientation, Paragraph, Table, TableCell, TableOfContents, TableRow, TextRun, VerticalAlignTable, XmlComponent, type FileChild, type INumberingOptions, type ISectionOptions, type ParagraphChild } from "docx";
+import { AlignmentType, Bookmark, BorderStyle, convertMillimetersToTwip, Document, ExternalHyperlink, Footer, Header, ImageRun, InternalHyperlink, LevelFormat, LineRuleType, Packer, PageBreak, PageNumber, PageOrientation, Paragraph, Table, TableCell, TableLayoutType, TableOfContents, TableRow, TextRun, VerticalAlignTable, XmlComponent, type FileChild, type INumberingOptions, type ISectionOptions, type ParagraphChild } from "docx";
 import * as fs from "fs";
 import { imageSize } from "image-size";
 import path from "path";
-import type { AdmonitionType, DocHeaderFooter, DocPageOrientation, NodeList, NodeListMark, NodeTable, Rune, RunicDoc, RunicNode, Runify } from "./doc";
+import { DEFAULT_MARGINS, imageSizeInPixels, maxImageSize, type AdmonitionType, type DocHeaderFooter, type DocPageOrientation, type NodeList, type NodeListMark, type NodeTable, type PageMargins, type Rune, type RunicDoc, type RunicNode, type Runify } from "./doc";
 import { latexToOmml } from "./math";
 import { getSafePathResolver, randomInt, type DeepWriteable } from "./utils";
 
@@ -20,10 +20,25 @@ export async function serializeDocx(doc: RunicDoc, fout: string, workdir: string
 	const { resolvePath: getPath } = getSafePathResolver(workdir, checkFilesIsInsidePath);
 	const sections: ISectionOptions[] = [];
 	const numbering: DeepWriteable<INumberingOptions>["config"] = [];
+	let tocWidth: number | undefined;
+
+	function pageLayout(orientation: DocPageOrientation, marginsMm: PageMargins)
+	{
+		const landscape = orientation == "landscape";
+		const margin = {
+			top: convertMillimetersToTwip(marginsMm.top),
+			bottom: convertMillimetersToTwip(marginsMm.bottom),
+			left: convertMillimetersToTwip(marginsMm.left),
+			right: convertMillimetersToTwip(marginsMm.right),
+		};
+		const contentWidth = convertMillimetersToTwip(landscape ? 297 : 210) - margin.left - margin.right;
+		const contentHeight = convertMillimetersToTwip(landscape ? 210 : 297) - margin.top - margin.bottom;
+		return { orientation, marginsMm, margin, contentWidth, contentHeight };
+	}
 
 	interface Section {
 		displayPageNum: boolean;
-		orientation: DocPageOrientation;
+		layout: ReturnType<typeof pageLayout>;
 		pageStart: number | null;
 		header: Runify<DocHeaderFooter>;
 		footer: Runify<DocHeaderFooter>;
@@ -33,7 +48,7 @@ export async function serializeDocx(doc: RunicDoc, fout: string, workdir: string
 	{
 		let header = doc.header;
 		let footer = doc.footer;
-		const sections: Section[] = [{ displayPageNum: true, orientation: "portrait", pageStart: 1, header, footer, nodes: [] }];
+		const sections: Section[] = [{ displayPageNum: true, layout: pageLayout("portrait", DEFAULT_MARGINS), pageStart: 1, header, footer, nodes: [] }];
 		for (let j = 0; j < doc.nodes.length; j++)
 		{
 			const node = doc.nodes[j]!;
@@ -41,11 +56,19 @@ export async function serializeDocx(doc: RunicDoc, fout: string, workdir: string
 			{
 				header = node.header ?? header;
 				footer = node.footer ?? footer;
+				const previous = sections.at(-1)!;
+				const orientation = node.orientation ?? previous.layout.orientation;
+				const margins = node.margins == "default" ? DEFAULT_MARGINS : { ...previous.layout.marginsMm, ...node.margins };
+				let layout = pageLayout(orientation, margins);
+				if (layout.contentWidth <= 0 || layout.contentHeight <= 0)
+				{
+					logwarn("Line " + doc.mapSourceLine(node.sourceLine) + ": Section margins leave no space on the page");
+					layout = pageLayout(orientation, previous.layout.marginsMm);
+					if (layout.contentWidth <= 0 || layout.contentHeight <= 0) layout = pageLayout(orientation, DEFAULT_MARGINS);
+				}
 				sections.push({
-					displayPageNum: node.pageStart == null
-						? sections.at(-1)?.displayPageNum ?? true
-						: node.pageStart >= 0,
-					orientation: node.orientation || sections.at(-1)?.orientation || "portrait",
+					displayPageNum: node.pageStart == null ? previous.displayPageNum : node.pageStart >= 0,
+					layout,
 					pageStart: node.pageStart,
 					header,
 					footer,
@@ -60,8 +83,7 @@ export async function serializeDocx(doc: RunicDoc, fout: string, workdir: string
 
 	for (const section of docSections)
 	{
-		const contentWidth = convertMillimetersToTwip(section.orientation == "landscape" ? 297 : 210)
-			- convertMillimetersToTwip(30) - convertMillimetersToTwip(15);
+		const { orientation, margin, contentWidth, contentHeight } = section.layout;
 		const children: FileChild[] = [];
 		const header = renderHeaderFooter(section.header, false);
 		const footer = renderHeaderFooter(section.footer, true);
@@ -69,27 +91,11 @@ export async function serializeDocx(doc: RunicDoc, fout: string, workdir: string
 			children,
 			properties: {
 				page: {
-					// size: section.orientation == "landscape" ? {
-					// 	orientation: PageOrientation.LANDSCAPE,
-					// 	width: convertMillimetersToTwip(297),
-					// 	height: convertMillimetersToTwip(210),
-					// } : {
-					// 	orientation: PageOrientation.PORTRAIT,
-					// 	width: convertMillimetersToTwip(210),
-					// 	height: convertMillimetersToTwip(297),
-					// },
 					size: {
-						orientation: section.orientation == "landscape" ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT,
+						orientation: orientation == "landscape" ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT,
 					},
-					pageNumbers: !section.pageStart ? {} : {
-						start: section.pageStart,
-					},
-					margin: {
-						top: convertMillimetersToTwip(20),
-						left: convertMillimetersToTwip(30),
-						right: convertMillimetersToTwip(15),
-						bottom: convertMillimetersToTwip(20),
-					},
+					pageNumbers: section.pageStart == null || section.pageStart < 0 ? {} : { start: section.pageStart },
+					margin,
 				},
 			},
 			...(header ? { headers: { default: header as Header } } : {}),
@@ -131,8 +137,10 @@ export async function serializeDocx(doc: RunicDoc, fout: string, workdir: string
 		}
 		function renderHeaderFooterTable(node: Runify<NodeTable>): Table
 		{
+			const columnWidths = tableColumnWidths(node);
 			return new Table({
 				width: { type: "dxa", size: contentWidth },
+				...(columnWidths ? { layout: TableLayoutType.FIXED, columnWidths } : {}),
 				borders: {
 					top: { style: BorderStyle.SINGLE, size: 4, color: "808080" },
 					bottom: { style: BorderStyle.SINGLE, size: 4, color: "808080" },
@@ -143,6 +151,7 @@ export async function serializeDocx(doc: RunicDoc, fout: string, workdir: string
 				},
 				rows: node.rows.map(row => new TableRow({
 					children: row.map((cell, colI) => new TableCell({
+						...(columnWidths ? { width: { type: "dxa", size: columnWidths[colI]! } } : {}),
 						children: cell.type == "text" ? [new Paragraph({
 							children: renderText(cell.text, node.sourceLine),
 							alignment: node.align[colI] == "c" ? "center" : node.align[colI] == "r" ? "right" : "left",
@@ -151,6 +160,22 @@ export async function serializeDocx(doc: RunicDoc, fout: string, workdir: string
 						})] : [],
 					})),
 				})),
+			});
+		}
+
+		function tableColumnWidths(node: Runify<NodeTable>)
+		{
+			let percent = 0;
+			let edge = 0;
+			return node.columnWidths?.map((width, index, widths) =>
+			{
+				percent += width;
+				// Round column edges so the grid fills the page and no width rounds to zero.
+				const remaining = widths.length - index - 1;
+				const next = Math.max(edge + 1, Math.min(contentWidth - remaining, Math.round(contentWidth * percent / 100)));
+				const size = next - edge;
+				edge = next;
+				return size;
 			});
 		}
 
@@ -185,6 +210,7 @@ export async function serializeDocx(doc: RunicDoc, fout: string, workdir: string
 					return new Paragraph({
 						children: renderText(node.text, node.sourceLine, styles.size),
 						style: node.attributes?.noToc && node.level > 0 ? noTocStyleId(node.level) : `${node.level}`,
+						pageBreakBefore: node.pageBreakBefore && prevNode?.type != "pageBreak" && prevNode?.type != "tableOfContents",
 						...(node.center ? { alignment: "center", indent: { firstLine: 0 } } : {}),
 						...(!node.center && node.level != 0 && styles.indent_full ? { indent: { firstLine: 0, left: convertMillimetersToTwip(12.5) } } : {}),
 						spacing: {
@@ -234,6 +260,7 @@ export async function serializeDocx(doc: RunicDoc, fout: string, workdir: string
 					if (node.header !== false && node.rows[0] && doc.table.heading.style == "italic") node.rows[0].forEach(n => n.type == "text" ? n.text.forEach(r => r.italic = true) : 0);
 					if (node.header !== false && node.rows[0] && doc.table.heading.style == "bold") node.rows[0].forEach(n => n.type == "text" ? n.text.forEach(r => r.bold = true) : 0);
 					const tableSpacing = spacingBefore(doc.table.spacing.before);
+					const columnWidths = tableColumnWidths(node);
 					return [
 						...(node.title?.some(rune => rune.text.trim()) ? [
 							new Paragraph({
@@ -245,7 +272,7 @@ export async function serializeDocx(doc: RunicDoc, fout: string, workdir: string
 							blockSeparator(tableSpacing),
 						] : []),
 						new Table({
-							// width: { type: "pct", size: 100 },
+							...(columnWidths ? { layout: TableLayoutType.FIXED, columnWidths } : {}),
 							width: {
 								type: "dxa",
 								size: contentWidth,
@@ -254,6 +281,7 @@ export async function serializeDocx(doc: RunicDoc, fout: string, workdir: string
 								tableHeader: node.header !== false && rowI == 0,
 								cantSplit: true,
 								children: row.map((item, colI) => new TableCell({
+									...(columnWidths ? { width: { type: "dxa", size: columnWidths[colI]! } } : {}),
 									children: item.type != "text" ? renderNodeL(item) : [
 										new Paragraph({
 											children: renderText(item.text, node.sourceLine, node.normalFontSize ? undefined : doc.table.text.size),
@@ -269,6 +297,8 @@ export async function serializeDocx(doc: RunicDoc, fout: string, workdir: string
 						}),
 					];
 				case "tableOfContents":
+					// All TOCs share the same styles, so their tabs must fit the narrowest one.
+					tocWidth = Math.min(tocWidth ?? contentWidth, contentWidth);
 					return [
 						...(previousTableAfter ? [blockSeparator(spacingBefore())] : []),
 						new TableOfContents("Оглавление", {
@@ -289,13 +319,17 @@ export async function serializeDocx(doc: RunicDoc, fout: string, workdir: string
 							throw new UserInputError(`Unsupported image format: "${type}", file: ${node.src}`);
 						const data = fs.readFileSync(img_path);
 						const dimensions = imageSize(data);
-						const [MaxW, MaxH] = (section.orientation == "landscape" ? [950, 600] : [600, 900]);
+						const page = { width: contentWidth / 15, height: contentHeight / 15 };
+						const max = node.widthPercent || node.heightPercent ? page : maxImageSize(orientation);
+						const maxWidth = Math.min(max.width, page.width);
+						const maxHeight = Math.min(max.height, page.height);
+						const { width: requestedWidth, height: requestedHeight } = imageSizeInPixels(node, page);
 						let [width, height] = [dimensions.width, dimensions.height];
-						if (node.width && node.height) [width, height] = [node.width, node.height];
-						if (node.width) [width, height] = [node.width, height / width * node.width];
-						if (node.height) [width, height] = [width / height * node.height, node.height];
-						if (height > MaxH) [width, height] = [width / height * MaxH, MaxH];
-						if (width > MaxW) [width, height] = [MaxW, height / width * MaxW];
+						if (requestedWidth && requestedHeight) [width, height] = [requestedWidth, requestedHeight];
+						else if (requestedWidth) [width, height] = [requestedWidth, height / width * requestedWidth];
+						else if (requestedHeight) [width, height] = [width / height * requestedHeight, requestedHeight];
+						if (height > maxHeight) [width, height] = [width / height * maxHeight, maxHeight];
+						if (width > maxWidth) [width, height] = [maxWidth, height / width * maxWidth];
 						image = new ImageRun({
 							type: type as any,
 							data,
@@ -464,7 +498,7 @@ export async function serializeDocx(doc: RunicDoc, fout: string, workdir: string
 
 	const docx = new Document({
 		sections,
-		externalStyles: genXml_style(assets, doc),
+		externalStyles: genXml_style(assets, doc, tocWidth),
 		// features: { updateFields: true },
 		numbering: { config: numbering },
 		...(doc.rainbow ? { background: { color: "#000000" } } : {}),
@@ -1065,9 +1099,16 @@ function genXml_core({ title, creator, createdAt, modifiedAt }: { title?: string
 <dcterms:modified xsi:type="dcterms:W3CDTF">${modifiedAt.toISOString()}</dcterms:modified>
 </cp:coreProperties>`;
 }
-function genXml_style(assets: string, doc: RunicDoc): string
+function genXml_style(assets: string, doc: RunicDoc, tocWidth?: number): string
 {
 	let xml = fs.readFileSync(path.join(assets, "styles.xml"), { encoding: "utf8" });
+	if (tocWidth !== undefined)
+	{
+		const position = Math.max(1, tocWidth - 10);
+		for (const level of [1, 2, 3])
+			xml = editStyle(`<w:name w:val="toc ${level}"/>`, style =>
+				style.replace(/<w:tab w:val="right" w:leader="dot" w:pos="\d+"\/>/, `<w:tab w:val="right" w:leader="dot" w:pos="${position}"/>`));
+	}
 	if (doc.text.font)
 	{
 		const font = escapeXml(doc.text.font);

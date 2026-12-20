@@ -1,7 +1,9 @@
 import * as assert from "node:assert/strict";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { convertMillimetersToTwip as twip } from "docx";
 import { Doc } from "../doc";
+import { enrichDoc } from "../enricher";
 import { serializeDocx } from "../serializer";
 import { parseMD, runifyDoc } from "../parser";
 import { hasFile, openDocx, xml } from "./helpers/docx";
@@ -41,6 +43,30 @@ suite("DOCX serializer", () =>
 		assert.match(xml(zip, "word/document.xml"), /<w:instrText\b[^>]*>TOC\b/);
 	}));
 
+	test("starts the TOC heading on a new page without doubling an existing break", async () => withTempDir(async dir =>
+	{
+		for (const [prefix, heading, title, explicitBreak] of [
+			["", "# Оглавление", "ОГЛАВЛЕНИЕ", false],
+			["# Титульник\n\n", "# Содержание", "СОДЕРЖАНИЕ", false],
+			["Body\n\n", "# Навигация {fmt=toc, section}", "Навигация", false],
+			["Body\n\n---\n\n", "# Оглавление", "ОГЛАВЛЕНИЕ", true],
+			["Body\n\n!!section from 2\n\n", "# Оглавление", "ОГЛАВЛЕНИЕ", false],
+		] as const)
+		{
+			const input = await writeMarkdown(dir, `${prefix}${heading}\n\n# Next section`);
+			const output = path.join(dir, "toc.docx");
+			const doc = await parseMD(input);
+			enrichDoc(doc);
+			await serializeDocx(runifyDoc(doc), output, dir, assets, dir);
+			const document = xml(openDocx(output), "word/document.xml");
+			const paragraphs = document.match(/<w:p\b[^>]*>.*?<\/w:p>/gs)!;
+			const index = paragraphs.findIndex(paragraph => paragraph.includes(`>${title}</w:t>`));
+			assert.ok(index >= 0);
+			assert.equal(paragraphs[index]!.includes("<w:pageBreakBefore/>"), !explicitBreak);
+			assert.equal(paragraphs.slice(0, index).some(paragraph => paragraph.includes('<w:br w:type="page"/>')), explicitBreak);
+		}
+	}));
+
 	test("suppresses automatic hyphenation and proofing in listing styles", async () => withTempDir(async dir =>
 	{
 		const input = await writeMarkdown(dir, "!!rule hyphenation\n\nBody text.\n\n```\nlongIdentifier\n```");
@@ -55,6 +81,81 @@ suite("DOCX serializer", () =>
 			assert.match(styles.find(style => style.includes(`w:styleId="${id}"`))!, /<w:rPr>[^]*?<w:noProof\/>[^]*?<\/w:rPr>/);
 		for (const id of ["a2", "ListingCaption"])
 			assert.doesNotMatch(styles.find(style => style.includes(`w:styleId="${id}"`))!, /<w:noProof\b/);
+	}));
+
+	test("uses inherited section margins for table grids and percentage images", async () => withTempDir(async dir =>
+	{
+		await writePng(dir, "figure.png");
+		const input = await writeMarkdown(dir, [
+			"!!section margin left 55 top 25 right 45", "",
+			"# Оглавление", "",
+			"| A {25%} | B \\{25%} |", "|---|---|", "| 1 | 2 |", "",
+			"![](figure.png){60%x300}", "",
+			"!!section landscape margin bottom 35", "", "Second section", "",
+			"!!section portrait margin default", "", "Third section",
+		].join("\n"));
+		const output = path.join(dir, "geometry.docx");
+		const doc = await parseMD(input);
+		enrichDoc(doc);
+		await serializeDocx(runifyDoc(doc), output, dir, assets, dir);
+		const zip = openDocx(output);
+		const document = xml(zip, "word/document.xml");
+		const margins = [...document.matchAll(/<w:pgMar\b([^>]*)\/>/g)].map(match =>
+			Object.fromEntries([...match[1]!.matchAll(/w:(top|right|bottom|left)="(\d+)"/g)].map(([, side, width]) => [side, Number(width)])),
+		);
+		assert.deepEqual(margins, [
+			{ top: twip(25), right: twip(45), bottom: twip(20), left: twip(55) },
+			{ top: twip(25), right: twip(45), bottom: twip(35), left: twip(55) },
+			{ top: twip(20), right: twip(15), bottom: twip(20), left: twip(30) },
+		]);
+		const tableWidth = twip(210) - twip(55) - twip(45);
+		const first = Math.round(tableWidth / 4);
+		assert.ok(xml(zip, "word/styles.xml").includes('<w:tab w:val="right" w:leader="dot" w:pos="' + (tableWidth - 10) + '"/>'));
+		assert.match(document, /<w:tblLayout w:type="fixed"\/>/);
+		assert.deepEqual([...document.matchAll(/<w:gridCol w:w="(\d+)"\/>/g)].map(match => Number(match[1])), [first, tableWidth - first]);
+		assert.match(document, /B \{25%\}/);
+		assert.doesNotMatch(document, /A \{25%\}/);
+		const extent = /<wp:extent cx="(\d+)" cy="(\d+)"\/>/.exec(document)!;
+		assert.ok(Math.abs(Number(extent[1]) / 9525 - tableWidth / 15 * 0.6) <= 1);
+		assert.equal(Number(extent[2]), 300 * 9525);
+	}));
+
+	test("aligns TOC tabs and scales height-only images on a landscape page", async () => withTempDir(async dir =>
+	{
+		await writePng(dir, "figure.png");
+		const input = await writeMarkdown(dir, "!!section landscape unpaged\n\n# Оглавление\n\n![](figure.png){x60%}");
+		const doc = await parseMD(input);
+		enrichDoc(doc);
+		const output = path.join(dir, "landscape.docx");
+		await serializeDocx(runifyDoc(doc), output, dir, assets, dir);
+		const zip = openDocx(output);
+		const document = xml(zip, "word/document.xml");
+		const position = twip(297) - twip(30) - twip(15) - 10;
+		const tabs = xml(zip, "word/styles.xml").matchAll(/<w:tab w:val="right" w:leader="dot" w:pos="(\d+)"/g);
+		assert.deepEqual(Array.from(tabs, tab => Number(tab[1])), [position, position, position]);
+		assert.doesNotMatch(document, /w:start="-1"/);
+		const extent = /<wp:extent cx="(\d+)" cy="(\d+)"\/>/.exec(document)!;
+		assert.equal(extent[1], extent[2]);
+		assert.ok(Math.abs(Number(extent[2]) / 9525 - (twip(210) - 2 * twip(20)) / 15 * 0.6) <= 1);
+	}));
+
+	test("keeps every fixed grid column positive and leaves unmarked tables on autofit", async () => withTempDir(async dir =>
+	{
+		const input = await writeMarkdown(dir, [
+			"| A {0%} | B {-1%} | C {0.00001%} | D {150%} |", "|---|---|---|---|", "| 1 | 2 | 3 | 4 |", "",
+			"| A | B |", "|---|---|", "| 1 | 2 |",
+		].join("\n"));
+		const warnings: string[] = [];
+		const doc = await parseMD(input, undefined, {}, false, null, warning => warnings.push(warning));
+		const output = path.join(dir, "grids.docx");
+		await serializeDocx(runifyDoc(doc), output, dir, assets, dir, warning => warnings.push(warning));
+		assert.deepEqual(warnings, []);
+		const tables = xml(openDocx(output), "word/document.xml").match(/<w:tbl>.*?<\/w:tbl>/gs)!;
+		const widths = [...tables[0]!.matchAll(/<w:gridCol w:w="(\d+)"\/>/g)].map(match => Number(match[1]));
+		assert.equal(widths.length, 4);
+		assert.ok(widths.every(width => width > 0));
+		assert.equal(widths.reduce((sum, width) => sum + width, 0), twip(210) - twip(30) - twip(15));
+		assert.doesNotMatch(tables[1]!, /w:tblLayout w:type="fixed"/);
 	}));
 
 	test("keeps block gaps when body paragraphs have no after-spacing", async () => withTempDir(async dir =>
@@ -450,6 +551,7 @@ $$`);
 				sourceLine: 1,
 				header: false,
 				align: ["l", "r"],
+				columnWidths: [40, 60],
 				rows: [[{ type: "text", sourceLine: 1, text: "Change" }, { type: "text", sourceLine: 1, text: "[!page] / [!pages]" }]],
 			}],
 		};
@@ -462,6 +564,7 @@ $$`);
 		assert.ok(xml(zip, headerName).includes("Inventory"));
 		const customFooter = footerNames.map(name => xml(zip, name)).find(content => content.includes("Change"))!;
 		assert.ok(customFooter.includes("w:tbl"));
+		assert.match(customFooter, /<w:tblLayout w:type="fixed"\/>/);
 		assert.equal(customFooter.includes("w:tblHeader"), false);
 		assert.ok(customFooter.includes("PAGE"));
 		assert.ok(customFooter.includes("NUMPAGES"));

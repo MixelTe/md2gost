@@ -1,8 +1,10 @@
 import * as vscode from "vscode";
 import type MarkdownIt from "markdown-it";
 import { type Token } from "markdown-it";
+import { imageSizeInPixels, maxImageSize, type DocPageOrientation } from "./doc";
+import { getColumnWidths, parseTableHeading, renderColumnGroup } from "./markdownTable";
 import { toCapitalCase, trimEnd, trimStart } from "./utils";
-import { stringifyDict } from "./parser";
+import { parseImageSize, parseSectionOptions, stringifyDict } from "./parser";
 import { FORMAT_INTROS, getHeadingFormat, parseHeadingText } from "./sections";
 
 export function markdownItPlugin(md: MarkdownIt)
@@ -69,111 +71,72 @@ export function markdownItPlugin(md: MarkdownIt)
 		}
 	});
 
-	md.core.ruler.after("inline", "md2gost_sections", function (state)
+	md.core.ruler.after("inline", "md2gost_sections", state =>
 	{
-		if (!isGostyMd(state.env)) return true;
-
+		if (!isGostyMd(state.env)) return;
 		const tokens = state.tokens;
-		const validLineRegex = /^\s*!!section(|\s+(from\s+\d+|unpaged|landscape|portrait))+\s*$/;
-
-		for (let i = tokens.length - 1; i >= 0; i--)
+		let orientation: DocPageOrientation = "portrait";
+		for (let i = 0; i < tokens.length; i++)
 		{
-			const inlineToken = tokens[i];
-
-			if (inlineToken.type !== "inline" || inlineToken.level !== 1 || !inlineToken.children) continue;
-
-			const hasMatch = inlineToken.children.some(child =>
-				child.type === "text" && validLineRegex.test(child.content),
-			);
-			if (!hasMatch) continue;
-
-			const newTokens = [];
-			let currentChildren = [];
-
-			for (let j = 0; j < inlineToken.children.length; j++)
+			const inline = tokens[i]!;
+			if (inline.type != "inline" || !inline.children) continue;
+			const paragraph = inline.level == 1 && tokens[i - 1]?.type == "paragraph_open" && tokens[i + 1]?.type == "paragraph_close";
+			const blocks: Token[] = [];
+			const children = inline.children;
+			let start = 0;
+			for (let j = 0; j < children.length; j++)
 			{
-				const child = inlineToken.children[j];
+				const child = children[j]!;
+				if (child.type == "image") child.meta = { ...child.meta, orientation };
+				if (!paragraph || child.type != "text") continue;
+				if (j && !isBreak(children[j - 1]!)) continue;
+				if (children[j + 1] && !isBreak(children[j + 1]!)) continue;
+				const match = /^\s*!!section(?:[ \t]+(.*))?\s*$/i.exec(child.content);
+				if (!match) continue;
+				const { options: section, valid } = parseSectionOptions(match[1] || "");
+				if (!valid) continue;
+				orientation = section.orientation ?? orientation;
+				appendParagraph(j);
+				start = j + 1;
 
-				if (child.type === "text" && validLineRegex.test(child.content))
-				{
-					while (currentChildren.length && currentChildren[currentChildren.length - 1].type === "softbreak")
-					{
-						currentChildren.pop();
-					}
-					while (currentChildren.length && currentChildren[0].type === "softbreak")
-					{
-						currentChildren.shift();
-					}
+				const flags = [];
+				if (section.orientation == "landscape") flags.push("Альбомная");
+				else if (section.orientation == "portrait") flags.push("Книжная");
+				if (section.pageStart == -1) flags.push("Без нумерации");
+				if (section.margins) flags.push(section.margins == "default" ? "Поля по умолчанию" : "Поля раздела");
 
-					if (currentChildren.length > 0)
-					{
-						newTokens.push(new state.Token("paragraph_open", "p", 1));
+				const flagsHtml = flags.length > 0
+					? `<div class="md2gost_section_flags">${flags.map(f => `<span>${f}</span>`).join("")}</div><div class="md2gost_section_line_tail"></div>`
+					: "";
 
-						const newInline = new state.Token("inline", "", 0);
-						newInline.children = currentChildren;
-						newInline.content = currentChildren.map(c => c.content).join("");
-						newTokens.push(newInline);
+				const pageHtml = section.pageStart !== null && section.pageStart >= 0
+					? `<div class="md2gost_section_line"></div><div class="md2gost_section_page">${section.pageStart}</div>`
+					: "";
 
-						newTokens.push(new state.Token("paragraph_close", "p", -1));
-					}
-
-					const line = child.content.match(validLineRegex)?.[0] || "";
-					const isLandscape = line.includes("landscape");
-					const isPortrait = line.includes("portrait");
-					const isUnpaged = line.includes("unpaged");
-					const pageMatch = line.match(/from\s+(?<page>\d+)/);
-					const pageNumber = pageMatch ? pageMatch.groups?.page : null;
-
-					const flags = [];
-					if (isLandscape) flags.push("Альбомная");
-					else if (isPortrait) flags.push("Книжная");
-					if (isUnpaged) flags.push("Без нумерации");
-
-					const flagsHtml = flags.length > 0
-						? `<div class="md2gost_section_flags">${flags.map(f => `<span>${f}</span>`).join("")}</div><div class="md2gost_section_line_tail"></div>`
-						: "";
-
-					const pageHtml = pageNumber
-						? `<div class="md2gost_section_line"></div><div class="md2gost_section_page">${md.utils.escapeHtml(pageNumber)}</div>`
-						: "";
-
-					const customToken = new state.Token("html_block", "", 0);
-					customToken.content = `<div class="md2gost_section">${pageHtml}<div class="md2gost_section_line"></div>${flagsHtml}</div>\n`;
-					newTokens.push(customToken);
-
-					currentChildren = [];
-				}
-				else
-				{
-					currentChildren.push(child);
-				}
+				const customToken = new state.Token("html_block", "", 0);
+				customToken.content = `<div class="md2gost_section">${pageHtml}<div class="md2gost_section_line"></div>${flagsHtml}</div>\n`;
+				blocks.push(customToken);
 			}
+			if (!blocks.length) continue;
+			appendParagraph(children.length);
+			tokens.splice(i - 1, 3, ...blocks);
+			i += blocks.length - 2;
 
-			while (currentChildren.length && currentChildren[currentChildren.length - 1].type === "softbreak")
+			function appendParagraph(end: number)
 			{
-				currentChildren.pop();
+				while (start < end && isBreak(children[start]!)) start++;
+				while (start < end && isBreak(children[end - 1]!)) end--;
+				if (start == end) return;
+				const text = new state.Token("inline", "", 0);
+				text.children = children.slice(start, end);
+				text.content = text.children.map(child => child.content).join("");
+				blocks.push(new state.Token("paragraph_open", "p", 1), text, new state.Token("paragraph_close", "p", -1));
 			}
-			while (currentChildren.length && currentChildren[0].type === "softbreak")
-			{
-				currentChildren.shift();
-			}
+		}
 
-			if (currentChildren.length > 0)
-			{
-				newTokens.push(new state.Token("paragraph_open", "p", 1));
-
-				const newInline = new state.Token("inline", "", 0);
-				newInline.children = currentChildren;
-				newInline.content = currentChildren.map(c => c.content).join("");
-				newTokens.push(newInline);
-
-				newTokens.push(new state.Token("paragraph_close", "p", -1));
-			}
-
-			if (tokens[i - 1]?.type === "paragraph_open" && tokens[i + 1]?.type === "paragraph_close")
-			{
-				tokens.splice(i - 1, 3, ...newTokens);
-			}
+		function isBreak(token: Token)
+		{
+			return token.type == "softbreak" || token.type == "hardbreak";
 		}
 	});
 
@@ -207,6 +170,32 @@ export function markdownItPlugin(md: MarkdownIt)
 		});
 
 		return true;
+	});
+
+	md.core.ruler.before("inline", "md2gost_table_widths", state =>
+	{
+		if (!isGostyMd(state.env)) return;
+		const tokens = state.tokens;
+		for (let i = 0; i < tokens.length; i++)
+		{
+			const table = tokens[i]!;
+			if (table.type != "table_open" || tokens[i + 1]?.type != "thead_open") continue;
+			const widths: (string | undefined)[] = [];
+			for (let j = i + 2; j < tokens.length && tokens[j]?.type != "thead_close"; j++)
+			{
+				const cell = tokens[j]!;
+				if (cell.type != "inline" || tokens[j - 1]?.type != "th_open") continue;
+				const heading = parseTableHeading(cell.content);
+				widths.push(heading.width);
+				cell.content = heading.text;
+			}
+			const normalized = getColumnWidths(widths);
+			if (!normalized) continue;
+			table.attrJoin("class", "md2gost_fixed_table");
+			const columns = new state.Token("html_block", "", 0);
+			columns.content = renderColumnGroup(normalized);
+			tokens.splice(i + 1, 0, columns);
+		}
 	});
 
 	md.core.ruler.before("inline", "md2gost_heading_attributes", state =>
@@ -569,18 +558,21 @@ export function markdownItPlugin(md: MarkdownIt)
 		if (tokens[idx + 1]?.type == "text")
 		{
 			const nextToken = tokens[idx + 1];
-			const m = nextToken.content.match(/^\{(\d*)x?(\d*)\}/);
+			const m = nextToken.content.match(/^\{([^{}]*)\}/);
 			if (m)
 			{
-				const width = m[1];
-				const height = m[2];
-
-				if (width)
-					token.attrSet("width", width);
-				if (height)
-					token.attrSet("height", height);
-
-				nextToken.content = nextToken.content.replace(m[0], "").trim();
+				const size = parseImageSize(m[1]!);
+				const max = maxImageSize(token.meta?.orientation ?? "portrait");
+				let { width, height } = imageSizeInPixels(size, max);
+				if (size.widthPercent || size.heightPercent)
+				{
+					const scale = Math.min(1, max.width / (width || 1), max.height / (height || 1));
+					if (width) width *= scale;
+					if (height) height *= scale;
+				}
+				if (width) token.attrSet("width", String(Math.max(1, Math.round(width))));
+				if (height) token.attrSet("height", String(Math.max(1, Math.round(height))));
+				if (width || height) nextToken.content = nextToken.content.slice(m[0].length).trim();
 			}
 		}
 

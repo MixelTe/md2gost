@@ -165,8 +165,8 @@ export async function md_formatter(document: TextDocument, range: Range, options
 			}
 			const tableRange = new Range(prevLine.range.start, document.lineAt(i - 1).range.end);
 			const oldTable = document.getText(tableRange);
-			const table = parseTable(clearText(oldTable));
-			const newTable = stringifyTable(table);
+			const table = parseTable(clearText(oldTable), gmd);
+			const newTable = stringifyTable(table, document.uri);
 			if (oldTable != newTable)
 				edits.push(TextEdit.replace(tableRange, newTable));
 			i--;
